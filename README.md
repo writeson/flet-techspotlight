@@ -52,7 +52,10 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   business hours in each state's time zone, so the wave of activity
   follows the clock across the United States.
 - **Flet side**: `ui/src/database.py` reads the same file; the app shows
-  a one-line payment summary until the heatmap UI lands.
+  a one-line payment summary until the heatmap UI lands. State-level
+  filtering goes through the `v_payments_state` view (payments joined to
+  the `zcta_state_mapping` table), and spatial point-in-state queries go
+  through the `us_state_boundaries` table.
 
 ```bash
 cd backend/tools
@@ -68,6 +71,42 @@ uv run python main.py
 Override the database location for either side with the `HEATMAP_DATA_DB`
 environment variable. Without the database, the app shows
 "no heatmap data yet — run backend/tools/main.py".
+
+## Reference data and SpatiaLite
+
+The database also carries reference tables for state filtering and spatial
+queries (schema details in `docs/database-design.md`):
+
+- `zcta_population` — 2020 census population per ZCTA, from
+  `database/data_src/dexter_2631286119_extract.csv` plus a backfill from
+  `zcta_population_2020.csv`
+- `zcta_state_mapping` / `us_states` — ZCTA-to-state mapping and FIPS
+  lookup tables used by the `v_payments_state` filter view
+- `us_state_boundaries` — state polygons (SpatiaLite MULTIPOLYGON,
+  SRID 4269) with a `SpatialIndex` R*Tree, loaded from the Census 2020
+  shapefile in `database/data_src/cb_2020_us_state_500k/`
+
+**SpatiaLite dependency**: the spatial queries (`find_state_at`) use the
+SpatiaLite SQLite extension. Install it with Homebrew:
+
+```bash
+brew install libspatialite
+```
+
+Without it the app still runs — `ui/src/database.py` falls back to a
+pure-Python point-in-polygon check over the stored WKT geometries.
+
+Reload the state boundaries (or rebuild the tables) after a database reset
+or shapefile update:
+
+```bash
+cd backend/tools
+uv sync
+uv run python load_state_boundaries.py
+
+# Verify the imported data
+uv run python verify_zcta_population.py
+```
 
 ## Build the app
 

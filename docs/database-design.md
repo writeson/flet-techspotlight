@@ -19,6 +19,50 @@ There are two parts to the system:
       2) By two-character state abreviation
       3) By full name state name
 
+## State Lookup and ZCTA Mapping
+
+In addition to ``payments``, the database holds reference data for
+state-level filtering of payments by zipcode:
+
+1. ``zcta_state_mapping`` — one row per (ZCTA, state) pair, built from the
+   Census 2020 ZCTA-to-county relationship file
+   (``database/data_src/tab20_zcta520_county20_natl.txt``) merged with the
+   2020 ZCTA populations (``zcta_population_2020.csv``):
+   1) ``zcta5`` — the 5-digit ZCTA (join key for ``payments.zipcode``)
+   2) ``population`` — total 2020 ZCTA population
+   3) ``state_fips`` — 2-digit state FIPS the ZCTA's area falls in
+   4) ``pct_area`` — share of the ZCTA's land area in that state
+   5) ``is_dominant`` — 1 for the largest-area state of the ZCTA
+   Multi-state ZCTAs have one row per state; the dominant-state row is the
+   single-state interpretation used for filtering.
+2. ``us_states`` — the 56 FIPS codes (50 states, DC, and the territories
+   AS/GU/MP/PR/VI) with their two-character abbreviations and names.
+3. ``v_payments_state`` — a view joining each payment to its dominant-state
+   mapping. ``state_abbr``/``state_name`` come from the zipcode mapping when
+   available and fall back to the payment's own ``state``/``state_name``
+   columns otherwise. State-level filters should query this view, e.g.
+   ``SELECT ... FROM v_payments_state WHERE UPPER(state_abbr) = 'AL'``.
+
+## State Boundaries and Spatial Queries
+
+State polygon geometry from the Census 2020 cartographic boundary shapefile
+(``database/data_src/cb_2020_us_state_500k/``) is loaded into the database by
+``backend/tools/load_state_boundaries.py``:
+
+1. ``us_state_boundaries`` — one row per state (all 56, including DC and the
+   territories), keyed by integer FIPS and carrying a native SpatiaLite
+   MULTIPOLYGON geometry (SRID 4269, NAD83 lon/lat degrees) indexed by a
+   ``SpatialIndex`` R*Tree, plus the same geometry as WKT text, a centroid,
+   and a bounding box.
+2. Requires ``libspatialite`` (``brew install libspatialite``). The UI layer
+   loads the extension per connection and exposes
+   ``database.find_state_at(lon, lat)`` — "which state is this point in?" —
+   using ``SpatialIndex`` prefiltering + ``ST_Contains``. On machines
+   without SpatiaLite it falls back to bbox prefiltering plus a pure-Python
+   ``point_in_state_wkt`` UDF over the stored WKT.
+3. Note that points within ~0.002 degrees of a coastline can fall just
+   outside the simplified 1:500k polygons.
+
 ## Backend Application
 
 The backend application runs continuously to populate the the payments table with data. It does this in this manner:
