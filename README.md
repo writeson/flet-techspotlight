@@ -1,5 +1,7 @@
 # FletTechspotlight app
 
+![FletTechspotlight app](docs/images/flet-techspotlight.png)
+
 ## Project layout
 
 Four independent uv projects, each with its own `pyproject.toml`,

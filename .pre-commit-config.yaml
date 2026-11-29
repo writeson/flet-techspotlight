@@ -11,7 +11,9 @@ repos:
       - id: check-toml
       - id: check-merge-conflict
       - id: check-case-conflict
+      # Allow README screenshots (app captures run ~1-2 MB).
       - id: check-added-large-files
+        args: [--maxkb=3000]
       - id: mixed-line-ending
         args: [--fix=lf]
 
