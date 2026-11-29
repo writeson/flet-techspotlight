@@ -1,0 +1,12 @@
+# Pyrefly type checker configuration (https://pyrefly.org/en/docs/configuration/)
+# Scopes checks to the four uv projects' sources. Each project's third-party
+# dependencies live in separate .venvs that pyrefly's hook environment cannot
+# see, so unresolved third-party imports are suppressed (missing-import);
+# first-party code is still fully type-checked.
+project-includes = ["backend", "frontend"]
+# Flat module layout: the apps import sibling modules (``from database import
+# ...``), so the package dirs join the module search path.
+search-path = ["backend/app", "frontend/app", "backend/tools", "frontend/tests"]
+
+[errors]
+missing-import = false

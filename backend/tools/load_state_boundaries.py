@@ -33,7 +33,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = Path(
     os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "database" / "heatmap_data.db"))
 )
-SHAPEFILE_PATH = REPO_ROOT / "database" / "data_src" / "cb_2020_us_state_500k" / "cb_2020_us_state_500k.shp"
+SHAPEFILE_PATH = (
+    REPO_ROOT
+    / "database"
+    / "data_src"
+    / "cb_2020_us_state_500k"
+    / "cb_2020_us_state_500k.shp"
+)
 
 SRID = 4269  # NAD83, longitude/latitude degrees -- matches the shapefile
 

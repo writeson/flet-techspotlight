@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    # pre-commit: file hygiene + ruff lint/format + pyrefly type check
+    # across all four uv projects.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+          enable-cache: true
+      - name: Sync tools project (pre-commit + pyrefly dev deps)
+        run: uv sync --locked --project backend/tools
+      - name: Run pre-commit hooks
+        run: uv run --project backend/tools pre-commit run --all-files
+
+  backend:
+    # Smoke-check the generator: dependencies resolve and sources compile.
+    # Full data verification needs the git-ignored census files and database,
+    # which CI does not have.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+          enable-cache: true
+      - name: Sync backend projects
+        run: |
+          uv sync --locked --project backend/app
+          uv sync --locked --project backend/tools
+      - name: Byte-compile backend sources
+        run: |
+          uv run --project backend/app python -m compileall -q backend/app/main.py
+          uv run --project backend/app python -m compileall -q backend/tools/*.py
+
+  frontend-tests:
+    # Host-mode Flet integration tests. The Flutter SDK is provisioned here so
+    # flet's build pipeline finds it on PATH instead of prompting to download
+    # it (GitHub Actions has no interactive stdin).
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FLET_TEST_DISABLE_FVM: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.8
+          channel: stable
+          cache: true
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+          enable-cache: true
+      - name: Cache Flet toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.flet/cache
+          key: flet-${{ runner.os }}-${{ hashFiles('frontend/tests/uv.lock') }}
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev xvfb
+      - name: Sync frontend/tests
+        run: uv sync --locked --project frontend/tests
+      - name: Run Flet integration tests
+        working-directory: frontend/tests
+        run: xvfb-run -a uv run --project . flet test --tests-dir .

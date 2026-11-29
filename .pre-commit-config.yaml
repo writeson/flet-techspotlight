@@ -1,0 +1,48 @@
+# See https://pre-commit.com for more information
+# Install the git hook:   pre-commit install
+# Run against everything: pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      # Lint with auto-fix; extends to every Python file in all four
+      # uv projects (backend/app, backend/tools, frontend/app, frontend/tests).
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  # Type check (no official pre-commit mirror yet; pyrefly is a dev dep of
+  # backend/tools and runs project-wide, scoped by pyrefly.toml).
+  - repo: local
+    hooks:
+      - id: pyrefly
+        name: pyrefly (type check)
+        entry: uv run --project backend/tools pyrefly check
+        language: system
+        types: [python]
+        pass_filenames: false
+        always_run: true
+
+  # Vulnerability audit of all four uv projects' locked dependencies
+  # (backend/tools/audit_dependencies.sh; needs network for PyPI/OSV).
+  - repo: local
+    hooks:
+      - id: pip-audit
+        name: pip-audit (dependency vulnerabilities)
+        entry: backend/tools/audit_dependencies.sh
+        language: system
+        pass_filenames: false
+        always_run: true

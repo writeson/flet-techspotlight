@@ -146,34 +146,26 @@ def load_csv_rows(csv_path: Path) -> dict[tuple[str, str], tuple]:
         for row in reader:
             if len(row) < 11:
                 continue
-            values = (
-                _clean_text(row[0]),
-                _clean_text(row[1]),
-                _clean_text(row[2]),
-                _clean_float(row[3]),
-                _clean_text(row[4]),
-                _clean_int(row[5]),
-                _clean_int(row[6]),
-                _clean_float(row[7]),
-                _clean_text(row[8]),
-                _clean_text(row[9]),
-                _clean_int(row[10]),
+            state = _clean_text(row[0])
+            zcta5 = _clean_text(row[1])
+            if state is None or zcta5 is None:
+                continue  # a row without a state/zcta5 key cannot be tracked
+            name, state_abbrev = _split_name_and_state(
+                _clean_text(row[2]), _clean_text(row[8]), state
             )
-            name, state_abbrev = _split_name_and_state(values[2], values[8], values[0])
-            values = (
-                values[0],  # state
-                values[1],  # zcta5
+            rows[(state, zcta5)] = (
+                state,
+                zcta5,
                 name,  # zip_name, split from "Name, ST"
-                values[3],  # pct_cbsa_type_20
-                values[4],  # place_name
-                values[5],  # pop20_zcta_state
-                values[6],  # zip_tot_pop
-                values[7],  # pct_state
+                _clean_float(row[3]),  # pct_cbsa_type_20
+                _clean_text(row[4]),  # place_name
+                _clean_int(row[5]),  # pop20_zcta_state
+                _clean_int(row[6]),  # zip_tot_pop
+                _clean_float(row[7]),  # pct_state
                 state_abbrev,  # state2, split from "Name, ST"
-                values[9],  # alt_zips
-                values[10],  # tot_pop_acs
+                _clean_text(row[9]),  # alt_zips
+                _clean_int(row[10]),  # tot_pop_acs
             )
-            rows[(values[0], values[1])] = values
         return rows
 
 
@@ -343,8 +335,7 @@ def check_population_sanity(db_rows: dict) -> list[Check]:
             name="state_portion_le_total_pop",
             passed=not overstated,
             detail=f"{len(overstated)} rows where the state portion exceeds "
-            f"the ZCTA total"
-            + (f"; e.g. {overstated[0][1]}" if overstated else ""),
+            f"the ZCTA total" + (f"; e.g. {overstated[0][1]}" if overstated else ""),
         )
     )
 
@@ -414,7 +405,8 @@ def verify(db_path: Path, csv_path: Path) -> list[Check]:
     schema_check = Check(
         name="schema_columns_present",
         passed=not missing_columns,
-        detail=f"missing columns: {sorted(missing_columns)}" if missing_columns
+        detail=f"missing columns: {sorted(missing_columns)}"
+        if missing_columns
         else f"all {len(COLUMNS)} expected columns present",
     )
 
@@ -438,7 +430,9 @@ def verify(db_path: Path, csv_path: Path) -> list[Check]:
 def main() -> None:
     """Run the checks, print a PASS/FAIL line per check, exit 1 on failure."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help="database path")
+    parser.add_argument(
+        "--db", type=Path, default=DEFAULT_DB_PATH, help="database path"
+    )
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV_PATH, help="source CSV")
     args = parser.parse_args()
 
@@ -447,8 +441,10 @@ def main() -> None:
         marker = "PASS" if check.passed else "WARN" if check.warning else "FAIL"
         print(f"{marker}  {check.name}: {check.detail}")
     failed = sum(not check.passed and not check.warning for check in checks)
-    print(f"\n{len(checks) - failed}/{len(checks)} checks passed"
-          + (f" ({failed} failed)" if failed else ""))
+    print(
+        f"\n{len(checks) - failed}/{len(checks)} checks passed"
+        + (f" ({failed} failed)" if failed else "")
+    )
     sys.exit(1 if failed else 0)
 
 
