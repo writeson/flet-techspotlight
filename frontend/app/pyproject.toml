@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "A Flet demonstration project for a Tech Spotlight"
 requires-python = ">=3.10"
 dependencies = [
-    "flet>=1.0.4",
+    "flet>=1.1.4",
     "aiosqlite>=0.20",
 ]
 
