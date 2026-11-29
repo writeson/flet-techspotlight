@@ -48,13 +48,20 @@ jobs:
           uv run --project backend/app python -m compileall -q backend/tools/*.py
 
   frontend-tests:
-    # Host-mode Flet integration tests. `flet test` provisions the Flutter
-    # test host itself (auto-downloading the Flutter SDK), and the app window
-    # runs under a virtual display.
+    # Host-mode Flet integration tests. The Flutter SDK is provisioned here so
+    # flet's build pipeline finds it on PATH instead of prompting to download
+    # it (GitHub Actions has no interactive stdin).
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      FLET_TEST_DISABLE_FVM: "1"
     steps:
       - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.8
+          channel: stable
+          cache: true
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.15"
