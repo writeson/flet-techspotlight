@@ -80,4 +80,4 @@ jobs:
         run: uv sync --locked --project frontend/tests
       - name: Run Flet integration tests
         working-directory: frontend/tests
-        run: xvfb-run -a uv run --project frontend/tests flet test --tests-dir .
+        run: xvfb-run -a uv run --project . flet test --tests-dir .
