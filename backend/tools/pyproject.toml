@@ -11,6 +11,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pip-audit>=2.7",
     "pre-commit>=4.0",
     "pyrefly>=1.5",
 ]

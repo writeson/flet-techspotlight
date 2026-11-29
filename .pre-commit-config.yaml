@@ -35,3 +35,14 @@ repos:
         types: [python]
         pass_filenames: false
         always_run: true
+
+  # Vulnerability audit of all four uv projects' locked dependencies
+  # (backend/tools/audit_dependencies.sh; needs network for PyPI/OSV).
+  - repo: local
+    hooks:
+      - id: pip-audit
+        name: pip-audit (dependency vulnerabilities)
+        entry: backend/tools/audit_dependencies.sh
+        language: system
+        pass_filenames: false
+        always_run: true

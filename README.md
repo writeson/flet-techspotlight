@@ -134,13 +134,12 @@ uv run python verify_zcta_population.py
   `flet test --tests-dir .` on Ubuntu under `xvfb` (the test host
   auto-downloads the Flutter SDK it needs)
 
-## Build the app
 ## Pre-commit hooks
 
-The repo runs file-hygiene checks plus `ruff` lint/format and `pyrefly`
-type checking on every commit, via [pre-commit](https://pre-commit.com/).
-Both runners are dev dependencies of `backend/tools`, so no global install
-is needed:
+The repo runs file-hygiene checks plus `ruff` lint/format, `pyrefly`
+type checking, and `pip-audit` dependency-vulnerability scanning on every
+commit, via [pre-commit](https://pre-commit.com/). All runners are dev
+dependencies of `backend/tools`, so no global install is needed:
 
 ```bash
 cd backend/tools
