@@ -35,7 +35,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = Path(
     os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "database" / "heatmap_data.db"))
 )
-SHAPEFILE_PATH = REPO_ROOT / "database" / "data_src" / "cb_2020_us_zcta520_500k" / "cb_2020_us_zcta520_500k.shp"
+SHAPEFILE_PATH = (
+    REPO_ROOT
+    / "database"
+    / "data_src"
+    / "cb_2020_us_zcta520_500k"
+    / "cb_2020_us_zcta520_500k.shp"
+)
 
 SRID = 4269  # NAD83, longitude/latitude degrees -- matches the shapefile
 
@@ -132,9 +138,7 @@ def load_boundaries(db_path: Path, shapefile_path: Path) -> int:
             [row[:2] + (row[2], SRID) + row[3:] for row in rows],
         )
         connection.commit()
-        count = connection.execute(
-            "SELECT COUNT(*) FROM zcta_boundaries"
-        ).fetchone()[0]
+        count = connection.execute("SELECT COUNT(*) FROM zcta_boundaries").fetchone()[0]
         indexed = connection.execute(
             "SELECT COUNT(*) FROM idx_zcta_boundaries_geom"
         ).fetchone()[0]

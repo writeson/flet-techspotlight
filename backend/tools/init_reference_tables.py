@@ -142,10 +142,7 @@ def init_reference_tables(db_path: Path, data_src_dir: Path) -> dict[str, int]:
 
         connection.executemany(
             "INSERT INTO us_states VALUES (?,?,?)",
-            [
-                (fips, abbr, name)
-                for fips, (abbr, name) in sorted(US_STATES.items())
-            ],
+            [(fips, abbr, name) for fips, (abbr, name) in sorted(US_STATES.items())],
         )
 
         mapping_csv = data_src_dir / "zcta_state_mapping_2020.csv"
@@ -210,7 +207,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=DB_PATH, help="database path")
     parser.add_argument(
-        "--data-dir", type=Path, default=DATA_SRC_DIR, help="census source CSV directory"
+        "--data-dir",
+        type=Path,
+        default=DATA_SRC_DIR,
+        help="census source CSV directory",
     )
     args = parser.parse_args()
 

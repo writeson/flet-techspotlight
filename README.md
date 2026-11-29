@@ -119,9 +119,42 @@ uv run python load_zcta_boundaries.py
 # Verify the imported data
 uv run python verify_zcta_population.py
 ```
-
 (all loaders default to `database/heatmap_data.db`; pass `--db` or set
 `HEATMAP_DATA_DB` to target a different database.)
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and pull request:
+
+- **lint** — `pre-commit run --all-files` (file hygiene, `ruff` lint/format,
+  `pyrefly` type check)
+- **backend** — syncs `backend/app` and `backend/tools`, byte-compiles the
+  generator sources
+- **frontend-tests** — runs the Flet integration suite via
+  `flet test --tests-dir .` on Ubuntu under `xvfb` (the test host
+  auto-downloads the Flutter SDK it needs)
+
+## Build the app
+## Pre-commit hooks
+
+The repo runs file-hygiene checks plus `ruff` lint/format and `pyrefly`
+type checking on every commit, via [pre-commit](https://pre-commit.com/).
+Both runners are dev dependencies of `backend/tools`, so no global install
+is needed:
+
+```bash
+cd backend/tools
+uv sync
+
+# One-time: install the git hook
+uv run pre-commit install
+
+# Run against every tracked file (also done automatically on each commit)
+uv run pre-commit run --all-files
+```
+
+Hooks auto-fix most findings (whitespace, EOF newlines, ruff lint/format);
+re-stage and re-commit if the first attempt reports modified files.
 
 ## Build the app
 

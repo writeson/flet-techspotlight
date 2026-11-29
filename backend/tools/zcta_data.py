@@ -3,7 +3,9 @@ import pandas as pd
 import requests
 
 # 1. Load ZCTA polygon shapefile directly from Census Bureau
-shapefile_url = "https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_zcta520_500k.zip"
+shapefile_url = (
+    "https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_zcta520_500k.zip"
+)
 gdf = gpd.read_file(shapefile_url)
 
 # 2. Fetch Total Population (B01003) via the Census API

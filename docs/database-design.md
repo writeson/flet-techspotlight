@@ -76,7 +76,7 @@ The backend application runs continuously to populate the the payments table wit
 3) The application updates the payments table every 5 seconds
 4) When it runs it creates a batch of payment objects/records. That update will follow this pattern:
    1) Each record will have an Unix Epoch timestamps that ranges randomly over the entire 5 second window
-   2) The payment amount will range randomly from 100 to 10000 
+   2) The payment amount will range randomly from 100 to 10000
    3) The payment records will gather around the 9:00 to 5:00 timerange using a bell curve. The 9:00 to 5:00 timerange will be plus/minus centered on the current time so the distribution follows the clock time across the united states
    4) The payment records generated with be weighted to generate more of them in more populous states and zip codes
 
@@ -92,8 +92,3 @@ The repository is split into four independent uv projects, each with its own
 
 See `README.md` ("Project layout" and "Heatmap data") for the commands to
 install, run, and test each part.
-
-
-
-
-

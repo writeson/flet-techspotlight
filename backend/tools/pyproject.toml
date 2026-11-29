@@ -9,6 +9,12 @@ dependencies = [
     "requests>=2.34.2",
 ]
 
+[dependency-groups]
+dev = [
+    "pre-commit>=4.0",
+    "pyrefly>=1.5",
+]
+
 # A script directory, not an installable package: `uv sync` installs only the
 # dependencies into backend/tools/.venv and creates backend/tools/uv.lock.
 [tool.uv]

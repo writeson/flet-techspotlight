@@ -197,7 +197,9 @@ def _build_location_weights(now: datetime) -> tuple[list[Location], list[float]]
     return locations, weights
 
 
-def build_batch(*, size: int = BATCH_SIZE, now: datetime | None = None) -> list[Payment]:
+def build_batch(
+    *, size: int = BATCH_SIZE, now: datetime | None = None
+) -> list[Payment]:
     """Generate one batch of payment records per the design's pattern.
 
     :param size: Number of records to generate.
@@ -235,8 +237,12 @@ def _ensure_wal() -> None:
         connection.close()
 
 
-_engine = create_async_engine(f"sqlite+aiosqlite:///{DB_PATH}", connect_args={"timeout": 30})
-_session_factory = async_sessionmaker(_engine, class_=AsyncSession, expire_on_commit=False)
+_engine = create_async_engine(
+    f"sqlite+aiosqlite:///{DB_PATH}", connect_args={"timeout": 30}
+)
+_session_factory = async_sessionmaker(
+    _engine, class_=AsyncSession, expire_on_commit=False
+)
 
 
 async def create_tables() -> None:
@@ -278,7 +284,9 @@ def main() -> None:
         "--once", action="store_true", help="insert a single batch, then exit"
     )
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
     try:
         asyncio.run(run(once=args.once))
     except KeyboardInterrupt:

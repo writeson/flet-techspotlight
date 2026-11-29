@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -41,7 +41,7 @@ DB_PATH = _db_path()
 
 
 @asynccontextmanager
-async def open_db() -> AsyncIterator[aiosqlite.Connection]:
+async def open_db() -> AsyncGenerator[aiosqlite.Connection, None]:
     """Open the shared database with concurrency-friendly pragmas.
 
     :returns: An async context manager yielding an open ``aiosqlite``
