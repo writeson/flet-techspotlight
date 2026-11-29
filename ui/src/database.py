@@ -2,7 +2,7 @@
 
 Single source of the database location on the app side: the file lives at
 ``<repo-root>/data/heatmap_data.db`` — the same file written by the asyncio
-service in ``backend/tools/main.py`` (see ``docs/database-design.md``). WAL
+service in ``backend/app/main.py`` (see ``docs/database-design.md``). WAL
 journaling (persistent, enabled by the writer) plus a busy timeout keeps
 concurrent read/write access from the two processes safe.
 
@@ -12,11 +12,9 @@ state for multi-state ZCTAs) and falls back to the payment's own ``state``
 column when its zipcode has no ZCTA mapping.
 
 Spatial lookups go through ``us_state_boundaries`` (state polygons loaded
-from the Census 2020 shapefile by ``backend/tools/load_state_boundaries.py``).
-When the SpatiaLite extension is available (``brew install libspatialite``),
-queries use native ``ST_Contains`` with the ``SpatialIndex`` R*Tree; the
-pure-Python fallback uses each row's WKT and bounding box with the
-``point_in_state_wkt`` UDF registered in :func:`open_db`.
+from the Census 2020 shapefile by ``backend/tools/load_state_boundaries.py``)
+and require the SpatiaLite extension (``brew install libspatialite``):
+queries use ``SpatialIndex`` prefiltering plus ``ST_Contains``.
 """
 
 from __future__ import annotations
@@ -41,82 +39,9 @@ def _db_path() -> Path:
 DB_PATH = _db_path()
 
 
-def _parse_wkt_polygons(wkt: str) -> list[list[list[tuple[float, float]]]]:
-    """Parse a WKT ``POLYGON``/``MULTIPOLYGON`` into rings of coordinates.
-
-    :param wkt: WKT text starting with the geometry keyword.
-    :returns: Polygons, each a list of rings (exterior first, then holes),
-        each ring a list of ``(lon, lat)`` tuples.
-    """
-    is_multi = "MULTIPOLYGON" in wkt.upper()
-    ring_depth = 2 if is_multi else 1
-    polygon_close_depth = 1 if is_multi else 0
-
-    polygons: list[list[list[tuple[float, float]]]] = []
-    polygon: list[list[tuple[float, float]]] = []
-    ring: list[tuple[float, float]] = []
-    coords: list[float] = []
-    depth = 0
-    for token in wkt.replace("(", " ( ").replace(")", " ) ").replace(",", " , ").split():
-        if token == "(":
-            depth += 1
-        elif token == ")":
-            depth -= 1
-            if len(coords) >= 2:
-                ring.append((coords[0], coords[1]))
-                coords = []
-            if depth == ring_depth:
-                polygon.append(ring)
-                ring = []
-            elif depth == polygon_close_depth:
-                if ring:
-                    polygon.append(ring)
-                    ring = []
-                if polygon:
-                    polygons.append(polygon)
-                    polygon = []
-        elif token == ",":
-            if len(coords) >= 2:
-                ring.append((coords[0], coords[1]))
-                coords = []
-        elif depth == ring_depth + 1:
-            coords.append(float(token))
-    return polygons
-
-
-def _point_in_ring(lon: float, lat: float, ring: list[tuple[float, float]]) -> bool:
-    """Even-odd ray-cast test of one point against one closed ring."""
-    inside = False
-    j = len(ring) - 1
-    for i in range(len(ring)):
-        xi, yi = ring[i]
-        xj, yj = ring[j]
-        if (yi > lat) != (yj > lat):
-            crossing = (xj - xi) * (lat - yi) / (yj - yi) + xi
-            if lon < crossing:
-                inside = not inside
-        j = i
-    return inside
-
-
-def _point_in_state_wkt(lon: float, lat: float, wkt: str) -> int:
-    """SQLite UDF: 1 when ``(lon, lat)`` falls inside the WKT geometry.
-
-    Even-odd across each polygon's rings handles holes; a point inside any
-    polygon of a multipolygon is inside the geometry.
-    """
-    for polygon in _parse_wkt_polygons(wkt):
-        crossings = sum(_point_in_ring(lon, lat, ring) for ring in polygon)
-        if crossings % 2 == 1:
-            return 1
-    return 0
-
-
 @asynccontextmanager
 async def open_db() -> AsyncIterator[aiosqlite.Connection]:
     """Open the shared database with concurrency-friendly pragmas.
-
-    Registers the ``point_in_state_wkt`` UDF used by the spatial queries.
 
     :returns: An async context manager yielding an open ``aiosqlite``
         connection; the connection is closed on exit.
@@ -124,9 +49,6 @@ async def open_db() -> AsyncIterator[aiosqlite.Connection]:
     db = await aiosqlite.connect(DB_PATH)
     try:
         await db.execute("PRAGMA busy_timeout=5000")
-        await db.create_function(
-            "point_in_state_wkt", 3, _point_in_state_wkt, deterministic=True
-        )
         yield db
     finally:
         await db.close()
@@ -143,7 +65,7 @@ async def load_payments_summary(state_abbr: str | None = None) -> str:
         to run the backend tool when the database does not exist yet.
     """
     if not DB_PATH.exists():
-        return "no heatmap data yet — run backend/tools/main.py"
+        return "no heatmap data yet — run backend/app/main.py"
     try:
         async with open_db() as db:
             if state_abbr is None:
@@ -165,9 +87,28 @@ async def load_payments_summary(state_abbr: str | None = None) -> str:
         return "heatmap data unavailable"
     if not count:
         scope = f" for {state_abbr.upper()}" if state_abbr else ""
-        return f"payments table is empty{scope} — run backend/tools/main.py"
+        return f"payments table is empty{scope} — run backend/app/main.py"
     scope = f" in {state_abbr.upper()}" if state_abbr else ""
     return f"{count:,} payments{scope} in the last hour · ${total_cents / 100:,.2f}"
+
+
+async def load_state_abbreviations() -> list[str]:
+    """List state abbreviations for the state-filter dropdown.
+
+    :returns: Abbreviations from ``us_states`` sorted alphabetically, or an
+        empty list when the database does not exist or is unavailable.
+    """
+    if not DB_PATH.exists():
+        return []
+    try:
+        async with open_db() as db:
+            async with db.execute(
+                "SELECT state_abbr FROM us_states ORDER BY state_abbr"
+            ) as cursor:
+                rows = await cursor.fetchall()
+    except aiosqlite.Error:
+        return []
+    return [row[0] for row in rows]
 
 
 async def _load_spatialite(db: aiosqlite.Connection) -> bool:
@@ -175,8 +116,7 @@ async def _load_spatialite(db: aiosqlite.Connection) -> bool:
 
     :param db: Open ``aiosqlite`` connection.
     :returns: True when the extension is loaded and spatial functions are
-        usable; False when the interpreter or library is missing (the WKT
-        fallback path handles that case).
+        usable; False when the interpreter or library is missing.
     """
     try:
         await db.enable_load_extension(True)
@@ -194,9 +134,9 @@ async def _load_spatialite(db: aiosqlite.Connection) -> bool:
 async def find_state_at(lon: float, lat: float) -> dict[str, str] | None:
     """Locate the state whose polygon contains a point.
 
-    Uses SpatiaLite's ``SpatialIndex`` + ``ST_Contains`` when the extension
-    is loadable; otherwise falls back to bbox prefilter plus the exact
-    ``point_in_state_wkt`` UDF over each state's WKT.
+    Uses SpatiaLite's ``SpatialIndex`` R*Tree to prefilter states by point
+    and ``ST_Contains`` for the exact containment test. Requires the
+    SpatiaLite extension (see ``backend/tools/load_state_boundaries.py``).
 
     :param lon: Longitude in NAD83 degrees.
     :param lat: Latitude in NAD83 degrees.
@@ -208,30 +148,57 @@ async def find_state_at(lon: float, lat: float) -> dict[str, str] | None:
         return None
     try:
         async with open_db() as db:
-            if await _load_spatialite(db):
-                query = (
-                    "SELECT state_fips, state_abbr, state_name "
-                    "FROM us_state_boundaries WHERE ROWID IN ("
-                    "SELECT ROWID FROM SpatialIndex "
-                    "WHERE f_table_name = 'us_state_boundaries' "
-                    "AND f_geometry_column = 'geom' "
-                    "AND search_frame = ST_Point(?, ?)) "
-                    "AND ST_Contains(geom, ST_Point(?, ?)) = 1 LIMIT 1"
-                )
-                params: tuple = (lon, lat, lon, lat)
-            else:
-                query = (
-                    "SELECT state_fips, state_abbr, state_name "
-                    "FROM us_state_boundaries "
-                    "WHERE min_lon <= ? AND max_lon >= ? "
-                    "AND min_lat <= ? AND max_lat >= ? "
-                    "AND point_in_state_wkt(?, ?, geom_wkt) LIMIT 1"
-                )
-                params = (lon, lon, lat, lat, lon, lat)
-            async with db.execute(query, params) as cursor:
+            if not await _load_spatialite(db):
+                return None
+            async with db.execute(
+                "SELECT state_fips, state_abbr, state_name "
+                "FROM us_state_boundaries WHERE ROWID IN ("
+                "SELECT ROWID FROM SpatialIndex "
+                "WHERE f_table_name = 'us_state_boundaries' "
+                "AND f_geometry_column = 'geom' "
+                "AND search_frame = ST_Point(?, ?)) "
+                "AND ST_Contains(geom, ST_Point(?, ?)) = 1 LIMIT 1",
+                (lon, lat, lon, lat),
+            ) as cursor:
                 row = await cursor.fetchone()
     except aiosqlite.Error:
         return None
     if row is None:
         return None
     return {"state_fips": row[0], "state_abbr": row[1], "state_name": row[2]}
+
+
+async def find_zcta_at(lon: float, lat: float) -> dict[str, str] | None:
+    """Locate the ZCTA whose polygon contains a point.
+
+    Mirrors :func:`find_state_at`: ``SpatialIndex`` R*Tree prefilter plus
+    ``ST_Contains`` over ``zcta_boundaries``.
+
+    :param lon: Longitude in NAD83 degrees.
+    :param lat: Latitude in NAD83 degrees.
+    :returns: ``{"zcta5": ..., "centroid_lon": ..., "centroid_lat": ...}``
+        for the containing ZCTA, or None when the point is outside every
+        ZCTA boundary (or the database does not exist).
+    """
+    if not DB_PATH.exists():
+        return None
+    try:
+        async with open_db() as db:
+            if not await _load_spatialite(db):
+                return None
+            async with db.execute(
+                "SELECT zcta5, centroid_lon, centroid_lat "
+                "FROM zcta_boundaries WHERE ROWID IN ("
+                "SELECT ROWID FROM SpatialIndex "
+                "WHERE f_table_name = 'zcta_boundaries' "
+                "AND f_geometry_column = 'geom' "
+                "AND search_frame = ST_Point(?, ?)) "
+                "AND ST_Contains(geom, ST_Point(?, ?)) = 1 LIMIT 1",
+                (lon, lat, lon, lat),
+            ) as cursor:
+                row = await cursor.fetchone()
+    except aiosqlite.Error:
+        return None
+    if row is None:
+        return None
+    return {"zcta5": row[0], "centroid_lon": row[1], "centroid_lat": row[2]}

@@ -7,11 +7,7 @@ to the ``us_state_boundaries`` table of the shared heatmap database:
 - ``geom`` — native SpatiaLite MULTIPOLYGON geometry (SRID 4269, NAD83
   lon/lat degrees) with a ``SpatialIndex`` R*Tree, used by the app's
   spatial queries (``ST_Contains`` + index prefilter),
-- ``geom_wkt`` — the same geometry as WKT text, so the app can still run
-  its pure-Python point-in-polygon fallback on machines without
-  SpatiaLite,
-- ``centroid_lon``/``centroid_lat`` — geometric centroid, for labels,
-- ``min_lon``/``max_lon``/``min_lat``/``max_lat`` — bounding box.
+- ``centroid_lon``/``centroid_lat`` — geometric centroid, for labels.
 
 Requires ``libspatialite`` (``brew install libspatialite``); the extension
 is loaded by absolute Homebrew path when the bare ``mod_spatialite`` name
@@ -105,13 +101,8 @@ def load_boundaries(db_path: Path, shapefile_path: Path) -> int:
                 state_fips TEXT NOT NULL UNIQUE,
                 state_abbr TEXT NOT NULL,
                 state_name TEXT NOT NULL,
-                geom_wkt TEXT NOT NULL,
                 centroid_lon REAL NOT NULL,
-                centroid_lat REAL NOT NULL,
-                min_lon REAL NOT NULL,
-                max_lon REAL NOT NULL,
-                min_lat REAL NOT NULL,
-                max_lat REAL NOT NULL
+                centroid_lat REAL NOT NULL
             );
             SELECT AddGeometryColumn(
                 'us_state_boundaries', 'geom', 4269, 'MULTIPOLYGON', 'XY'
@@ -127,31 +118,25 @@ def load_boundaries(db_path: Path, shapefile_path: Path) -> int:
             geometry = f.geometry
             if geometry.geom_type == "Polygon":
                 geometry = MultiPolygon([geometry])
-            wkt = geometry.wkt
             centroid = geometry.centroid
-            min_lon, min_lat, max_lon, max_lat = geometry.bounds
             rows.append(
                 (
                     int(state_fips),
                     state_fips,
                     str(f["STUSPS"]),
                     str(f["NAME"]),
-                    wkt,
+                    geometry.wkt,
                     centroid.x,
                     centroid.y,
-                    min_lon,
-                    max_lon,
-                    min_lat,
-                    max_lat,
                 )
             )
 
         connection.executemany(
             "INSERT INTO us_state_boundaries "
-            "(id, state_fips, state_abbr, state_name, geom, geom_wkt, "
-            " centroid_lon, centroid_lat, min_lon, max_lon, min_lat, max_lat) "
-            "VALUES (?, ?, ?, ?, GeomFromText(?, ?), ?, ?, ?, ?, ?, ?, ?)",
-            [row[:4] + (row[4], SRID) + row[4:] for row in rows],
+            "(id, state_fips, state_abbr, state_name, geom, "
+            " centroid_lon, centroid_lat) "
+            "VALUES (?, ?, ?, ?, GeomFromText(?, ?), ?, ?)",
+            [row[:4] + (row[4], SRID) + row[5:] for row in rows],
         )
         connection.commit()
         count = connection.execute(

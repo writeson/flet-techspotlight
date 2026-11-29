@@ -20,10 +20,12 @@ The 9-5 bell curve modulates *how many* records each time zone contributes
 ``created_at`` to the current 5-second window. Time zones are dominant-zone
 approximations (some states span two zones) with DST handled by ``zoneinfo``.
 
-Usage (from the repo root, so the root uv environment provides the deps):
+Usage (from the repo root):
 
-    uv run python backend/tools/main.py --once   # single batch, then exit
-    uv run python backend/tools/main.py          # run until Ctrl-C
+    cd backend/app
+    uv sync
+    uv run python main.py --once   # single batch, then exit
+    uv run python main.py          # run until Ctrl-C
 """
 
 from __future__ import annotations

@@ -9,7 +9,9 @@ environment:
 - `ui/src` — the Flet app; `flet run` and `flet build` are executed here
   (build output lands in `ui/src/build/`)
 - `ui/tests` — pytest suite for the app (`cd ui/tests && uv run pytest`)
-- `backend/tools` — payments heatmap data generator
+- `backend/app` — payments heatmap data generator
+- `backend/tools` — census reference-data loaders (`load_state_boundaries.py`,
+  `load_zcta_boundaries.py`) and the `verify_zcta_population.py` checker
 
 The pytest run renders a Flutter test host into `ui/tests/build/`
 (git-ignored). It needs the same macOS deployment-target patch as
@@ -45,7 +47,7 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
 - **Schema**: a `payments` table (SQLModel) with `created_at` Unix epoch
   timestamps, `amount_cents` integer amounts, and `zipcode` / `state` /
   `state_name` location columns.
-- **Generator**: `backend/tools/main.py` inserts a batch of payments every
+- **Generator**: `backend/app/main.py` inserts a batch of payments every
   5 seconds. Amounts range from 100 to 10000 cents; timestamps spread
   across the just-elapsed 5-second window; locations are weighted by
   state population and zip rank, shaped by a bell curve over 9-5 local
@@ -58,7 +60,7 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   through the `us_state_boundaries` table.
 
 ```bash
-cd backend/tools
+cd backend/app
 uv sync
 
 # Create the database, insert one batch, then exit
@@ -70,7 +72,7 @@ uv run python main.py
 
 Override the database location for either side with the `HEATMAP_DATA_DB`
 environment variable. Without the database, the app shows
-"no heatmap data yet — run backend/tools/main.py".
+"no heatmap data yet — run backend/app/main.py".
 
 ## Reference data and SpatiaLite
 
@@ -85,28 +87,38 @@ queries (schema details in `docs/database-design.md`):
 - `us_state_boundaries` — state polygons (SpatiaLite MULTIPOLYGON,
   SRID 4269) with a `SpatialIndex` R*Tree, loaded from the Census 2020
   shapefile in `database/data_src/cb_2020_us_state_500k/`
+- `zcta_boundaries` — the same for all 33,791 ZCTAs, loaded from
+  `database/data_src/cb_2020_us_zcta520_500k/` (grows the database to
+  ~130 MB)
 
 **SpatiaLite dependency**: the spatial queries (`find_state_at`) use the
-SpatiaLite SQLite extension. Install it with Homebrew:
+SpatiaLite SQLite extension — required for those queries, so install it
+with Homebrew:
 
 ```bash
 brew install libspatialite
 ```
 
-Without it the app still runs — `ui/src/database.py` falls back to a
-pure-Python point-in-polygon check over the stored WKT geometries.
+The rest of the app (payments summary, state filtering) works without it;
+only the spatial point lookups need the extension.
 
-Reload the state boundaries (or rebuild the tables) after a database reset
-or shapefile update:
+After a database reset, or to enable state-filtered queries on a fresh
+database, rebuild the reference tables from the source files:
 
 ```bash
 cd backend/tools
 uv sync
+uv run python init_reference_tables.py   # us_states, zcta_state_mapping, v_payments_state
 uv run python load_state_boundaries.py
+uv run python load_zcta_boundaries.py
 
 # Verify the imported data
 uv run python verify_zcta_population.py
 ```
+
+(`init_reference_tables.py` and `load_state_boundaries.py` default to
+`data/heatmap_data.db`; pass `--db` or set `HEATMAP_DATA_DB` to target a
+different database.)
 
 ## Build the app
 

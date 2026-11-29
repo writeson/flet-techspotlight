@@ -52,15 +52,19 @@ State polygon geometry from the Census 2020 cartographic boundary shapefile
 1. ``us_state_boundaries`` — one row per state (all 56, including DC and the
    territories), keyed by integer FIPS and carrying a native SpatiaLite
    MULTIPOLYGON geometry (SRID 4269, NAD83 lon/lat degrees) indexed by a
-   ``SpatialIndex`` R*Tree, plus the same geometry as WKT text, a centroid,
-   and a bounding box.
+   ``SpatialIndex`` R*Tree, plus a centroid for labels.
 2. Requires ``libspatialite`` (``brew install libspatialite``). The UI layer
    loads the extension per connection and exposes
    ``database.find_state_at(lon, lat)`` — "which state is this point in?" —
-   using ``SpatialIndex`` prefiltering + ``ST_Contains``. On machines
-   without SpatiaLite it falls back to bbox prefiltering plus a pure-Python
-   ``point_in_state_wkt`` UDF over the stored WKT.
-3. Note that points within ~0.002 degrees of a coastline can fall just
+   using ``SpatialIndex`` prefiltering + ``ST_Contains``; spatial queries
+   return no result when the extension is missing.
+3. ``zcta_boundaries`` — one row per ZCTA (all 33,791), keyed by integer
+   ZCTA and carrying the same SpatiaLite MULTIPOLYGON geometry +
+   ``SpatialIndex`` R*Tree and a centroid; loaded from
+   ``database/data_src/cb_2020_us_zcta520_500k/`` by
+   ``backend/tools/load_zcta_boundaries.py``. ``database.find_zcta_at(lon,
+   lat)`` resolves the containing ZCTA the same way.
+4. Note that points within ~0.002 degrees of a coastline can fall just
    outside the simplified 1:500k polygons.
 
 ## Backend Application
@@ -81,7 +85,8 @@ The backend application runs continuously to populate the the payments table wit
 The repository is split into three independent uv projects, each with its own
 `pyproject.toml`, `uv.lock`, and virtual environment (`.venv`):
 
-- `backend/tools` — the generator described above
+- `backend/app` — the generator described above
+- `backend/tools` — census reference-data loaders and the data verifier
 - `ui/src` — the Flet application
 - `ui/tests` — the Flet application's pytest suite
 
