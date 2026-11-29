@@ -1,8 +1,9 @@
 """Shared access to the payments heatmap SQLite database for the Flet app.
 
 Single source of the database location on the app side: the file lives at
-``<repo-root>/data/heatmap_data.db`` — the same file written by the asyncio
-service in ``backend/app/main.py`` (see ``docs/database-design.md``). WAL
+``<repo-root>/database/heatmap_data.db`` — the same file written by the
+asyncio service in ``backend/app/main.py`` (see ``docs/database-design.md``).
+WAL
 journaling (persistent, enabled by the writer) plus a busy timeout keeps
 concurrent read/write access from the two processes safe.
 
@@ -33,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def _db_path() -> Path:
     """Resolve the database location, honouring ``HEATMAP_DATA_DB``."""
     env = os.environ.get("HEATMAP_DATA_DB")
-    return Path(env) if env else REPO_ROOT / "data" / "heatmap_data.db"
+    return Path(env) if env else REPO_ROOT / "database" / "heatmap_data.db"
 
 
 DB_PATH = _db_path()

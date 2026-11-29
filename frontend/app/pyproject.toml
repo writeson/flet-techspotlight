@@ -16,7 +16,7 @@ dev = [
 ]
 
 # A Flet app directory, not an installable package: `uv sync` installs only
-# the dependencies into ui/src/.venv and creates ui/src/uv.lock.
+# the dependencies into frontend/app/.venv and creates frontend/app/uv.lock.
 [tool.uv]
 package = false
 
@@ -33,4 +33,4 @@ copyright = "Copyright (C) 2023-2026 by Flet"
 # macOS tile and the Android background layer. Defaults to white.
 # icon_background = "#ffffff"
 
-# Build output (flet build / flet test host) lands in ui/src/build/.
+# Build output (flet build / flet test host) lands in frontend/app/build/.

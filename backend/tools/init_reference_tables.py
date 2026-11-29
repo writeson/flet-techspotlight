@@ -1,8 +1,8 @@
 """Create the reference tables and state-filter view in the heatmap database.
 
-Populates the runtime database (the ``data/heatmap_data.db`` file the
+Populates the runtime database (the ``database/heatmap_data.db`` file the
 generator writes and the Flet app reads) with everything
-``ui/src/database.py``'s state-filtered queries need on top of the
+``frontend/app/database.py``'s state-filtered queries need on top of the
 ``payments`` table:
 
 - ``us_states`` — the 56 FIPS codes (50 states, DC, territories) with
@@ -12,7 +12,7 @@ generator writes and the Flet app reads) with everything
   relationship file + population data (see
   ``database/data_src/zcta_state_mapping_2020.csv``),
 - ``v_payments_state`` — the view joining each payment to its mapped
-  state, used by ``ui/src/database.py``'s state-filtered summaries.
+  state, used by ``frontend/app/database.py``'s state-filtered summaries.
 
 Every run drops and rebuilds these objects, so the script is idempotent.
 It does not touch the ``payments`` table.
@@ -38,7 +38,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = Path(
-    os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "data" / "heatmap_data.db"))
+    os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "database" / "heatmap_data.db"))
 )
 DATA_SRC_DIR = REPO_ROOT / "database" / "data_src"
 MAPPING_CSV = DATA_SRC_DIR / "zcta_state_mapping_2020.csv"

@@ -5,7 +5,7 @@ description = "pytest suite for the flet-techspotlight Flet app"
 requires-python = ">=3.10"
 # The device-mode test host builds its bundled site-packages from
 # [project].dependencies of THIS pyproject (the directory pytest runs from),
-# not from ui/src's — keep it in sync with the app's runtime deps. Dev groups
+# not from frontend/app's — keep it in sync with the app's runtime deps. Dev groups
 # are not bundled.
 dependencies = [
     "flet>=1.0.4",
@@ -22,16 +22,16 @@ dev = [
 ]
 
 # A test directory, not an installable package: `uv sync` installs the
-# dependencies + dev group into ui/tests/.venv and creates ui/tests/uv.lock.
+# dependencies + dev group into frontend/tests/.venv and creates frontend/tests/uv.lock.
 [tool.uv]
 package = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 # Let tests import app modules directly (flat module layout, not a package).
-pythonpath = ["../src"]
+pythonpath = ["../../frontend/app"]
 
 # The flet pytest plugin provisions the Flutter test host from the pyproject
 # in the current directory; point it at the app dir one level up.
 [tool.flet.app]
-path = "../src"
+path = "../../frontend/app"

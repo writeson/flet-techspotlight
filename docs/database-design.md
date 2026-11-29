@@ -10,7 +10,7 @@ There are two parts to the system:
 ## Database Table
 
 1) Use sqlite for the database that supports WAL and asynchronous access between two applications
-   1) Database stored in repository data/heatmap_data.db file
+   1) Database stored in repository database/heatmap_data.db file
 2) Create a table named "payments" with the following properties
    1) Created_at timestamps are recorded as Unix Epoch values
    2) Payment amount information is stored as integers (cents)
@@ -82,13 +82,13 @@ The backend application runs continuously to populate the the payments table wit
 
 ## Project Layout and Running the System
 
-The repository is split into three independent uv projects, each with its own
+The repository is split into four independent uv projects, each with its own
 `pyproject.toml`, `uv.lock`, and virtual environment (`.venv`):
 
 - `backend/app` — the generator described above
 - `backend/tools` — census reference-data loaders and the data verifier
-- `ui/src` — the Flet application
-- `ui/tests` — the Flet application's pytest suite
+- `frontend/app` — the Flet application
+- `frontend/tests` — the Flet application's pytest suite
 
 See `README.md` ("Project layout" and "Heatmap data") for the commands to
 install, run, and test each part.

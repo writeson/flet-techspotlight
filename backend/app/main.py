@@ -3,7 +3,7 @@
 Implements the backend half of ``docs/database-design.md``: every
 ``POLL_SECONDS`` seconds it inserts a batch of rows into the ``payments``
 table of ``data/heatmap_data.db`` (SQLite in WAL mode), which the Flet app
-in ``ui/src`` reads for its US payment heatmap.
+in ``frontend/app`` reads for its US payment heatmap.
 
 Each batch follows the design's pattern:
 
@@ -50,7 +50,7 @@ logger = logging.getLogger("heatmap-tools")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = Path(
-    os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "data" / "heatmap_data.db"))
+    os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "database" / "heatmap_data.db"))
 )
 
 POLL_SECONDS = 5.0
