@@ -4,9 +4,9 @@
 
 ## Project layout
 
-Four independent uv projects, each with its own `pyproject.toml`,
-`uv.lock` and `.venv` — run `uv sync` inside a directory to create its
-environment:
+A uv workspace with four member projects plus a shared library. The root
+`uv.lock` pins the whole workspace; run `uv sync --project <member>` inside
+a member directory to create its environment:
 
 - `frontend/app` — the Flet app; `flet run` and `flet build` are executed here
   (build output lands in `frontend/app/build/`)
@@ -18,6 +18,11 @@ environment:
 - `backend/app` — payments heatmap data generator
 - `backend/tools` — census reference-data loaders (`load_state_boundaries.py`,
   `load_zcta_boundaries.py`) and the `verify_zcta_population.py` checker
+- `shared` — the `heatmap-shared` package: database location resolution
+  (`HEATMAP_DATA_DB` override) and SpatiaLite extension loading, shared by
+  the backend members. `frontend/app` keeps its own copy of this logic in
+  `database.py` because flet's packaging pip-installs `[project].dependencies`
+  and cannot resolve workspace path dependencies
 
 The pytest run renders a Flutter test host into `frontend/tests/build/`
 (git-ignored). It needs the same macOS deployment-target patch as

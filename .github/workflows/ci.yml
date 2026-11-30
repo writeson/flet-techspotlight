@@ -70,7 +70,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.flet/cache
-          key: flet-${{ runner.os }}-${{ hashFiles('frontend/tests/uv.lock') }}
+          key: flet-${{ runner.os }}-${{ hashFiles('uv.lock') }}
       - name: Install Linux desktop build dependencies
         run: |
           sudo apt-get update

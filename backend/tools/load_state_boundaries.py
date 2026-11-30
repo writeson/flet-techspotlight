@@ -21,18 +21,15 @@ Usage (from the repo root):
 from __future__ import annotations
 
 import argparse
-import glob
-import os
 import sqlite3
 from pathlib import Path
 
 import geopandas as gpd
+from heatmap_shared.db import DB_PATH
+from heatmap_shared.spatialite import init_spatial_metadata, load_spatialite
 from shapely.geometry import MultiPolygon
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = Path(
-    os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "database" / "heatmap_data.db"))
-)
 SHAPEFILE_PATH = (
     REPO_ROOT
     / "database"
@@ -42,37 +39,6 @@ SHAPEFILE_PATH = (
 )
 
 SRID = 4269  # NAD83, longitude/latitude degrees -- matches the shapefile
-
-
-def load_spatialite(connection: sqlite3.Connection) -> str:
-    """Load the SpatiaLite extension into a SQLite connection.
-
-    :param connection: Open SQLite connection with extension loading enabled.
-    :returns: The extension module path or name that was loaded.
-    :raises sqlite3.Error: When no usable SpatiaLite extension is found.
-    """
-    try:
-        connection.load_extension("mod_spatialite")
-        return "mod_spatialite"
-    except sqlite3.Error:
-        pass
-    for candidate in sorted(glob.glob("/opt/homebrew/lib/mod_spatialite*.dylib")):
-        try:
-            connection.load_extension(candidate)
-            return candidate
-        except sqlite3.Error:
-            continue
-    raise sqlite3.Error("no loadable SpatiaLite extension found")
-
-
-def _init_spatial_metadata(connection: sqlite3.Connection) -> None:
-    """Initialise SpatiaLite metadata tables when they do not exist yet."""
-    has_metadata = connection.execute(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
-        "AND name='geometry_columns'"
-    ).fetchone()[0]
-    if not has_metadata:
-        connection.execute("SELECT InitSpatialMetaData(1)")
 
 
 def load_boundaries(db_path: Path, shapefile_path: Path) -> int:
@@ -88,7 +54,7 @@ def load_boundaries(db_path: Path, shapefile_path: Path) -> int:
     try:
         connection.enable_load_extension(True)
         load_spatialite(connection)
-        _init_spatial_metadata(connection)
+        init_spatial_metadata(connection)
 
         connection.executescript("""
             DROP TABLE IF EXISTS us_state_boundaries;

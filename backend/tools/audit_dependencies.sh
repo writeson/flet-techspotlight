@@ -18,7 +18,8 @@ for project in backend/app backend/tools frontend/app frontend/tests; do
     echo "== pip-audit: $project"
     req="$(mktemp)"
     uv export --project "$project" --format requirements-txt \
-        --no-emit-project --no-hashes --no-dev -o "$req"
+        --no-emit-project --no-emit-package heatmap-shared \
+        --no-hashes --no-dev -o "$req"
     uv run --project backend/tools pip-audit --no-deps --strict -r "$req"
     rm -f "$req"
 done

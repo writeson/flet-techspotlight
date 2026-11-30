@@ -1,0 +1,17 @@
+[project]
+name = "flet-techspotlight"
+version = "0.1.0"
+description = "FletTechspotlight workspace: payments generator, Flet app, tests, and census tools"
+requires-python = ">=3.10"
+
+[tool.uv.workspace]
+members = [
+    "backend/app",
+    "backend/tools",
+    "frontend/app",
+    "frontend/tests",
+    "shared",
+]
+
+[tool.uv.sources]
+heatmap-shared = { workspace = true, editable = false }

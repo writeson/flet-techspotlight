@@ -32,14 +32,12 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import sqlite3
 from pathlib import Path
 
+from heatmap_shared.db import DB_PATH
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = Path(
-    os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "database" / "heatmap_data.db"))
-)
 DATA_SRC_DIR = REPO_ROOT / "database" / "data_src"
 MAPPING_CSV = DATA_SRC_DIR / "zcta_state_mapping_2020.csv"
 STATE_POPULATION_CSV = DATA_SRC_DIR / "state_population_2020.csv"

@@ -43,8 +43,10 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from heatmap_shared.db import db_path
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DB_PATH = REPO_ROOT / "database" / "heatmap_data.db"
+DEFAULT_DB_PATH = db_path()
 DEFAULT_CSV_PATH = REPO_ROOT / "database" / "data_src" / "dexter_2631286119_extract.csv"
 
 COLUMNS = (

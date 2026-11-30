@@ -34,24 +34,18 @@ import argparse
 import asyncio
 import logging
 import math
-import os
 import random
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from heatmap_shared.db import DB_PATH
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlmodel import Field, SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 logger = logging.getLogger("heatmap-tools")
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = Path(
-    os.environ.get("HEATMAP_DATA_DB", str(REPO_ROOT / "database" / "heatmap_data.db"))
-)
 
 POLL_SECONDS = 5.0
 WINDOW_SECONDS = 5.0  # created_at values spread across this window

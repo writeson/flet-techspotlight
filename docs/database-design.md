@@ -82,13 +82,18 @@ The backend application runs continuously to populate the the payments table wit
 
 ## Project Layout and Running the System
 
-The repository is split into four independent uv projects, each with its own
-`pyproject.toml`, `uv.lock`, and virtual environment (`.venv`):
+The repository is a uv workspace of four member projects, each with its own
+virtual environment (`.venv`) and one shared root `uv.lock`:
 
 - `backend/app` — the generator described above
 - `backend/tools` — census reference-data loaders and the data verifier
 - `frontend/app` — the Flet application
 - `frontend/tests` — the Flet application's pytest suite
+- `shared` — the `heatmap-shared` package: database location resolution
+  (`HEATMAP_DATA_DB` override) and SpatiaLite extension loading, shared by
+  the backend members. The frontend keeps its own copy of this logic in
+  `frontend/app/database.py`: flet's packaging pip-installs
+  `[project].dependencies` and cannot resolve workspace path dependencies
 
 See `README.md` ("Project layout" and "Heatmap data") for the commands to
 install, run, and test each part.
