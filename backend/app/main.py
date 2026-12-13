@@ -258,10 +258,17 @@ async def insert_payments(payments: list[Payment]) -> None:
 async def run(*, once: bool = False) -> None:
     """Drive the poll loop that populates the payments table.
 
+    Batches run on a fixed ``POLL_SECONDS`` grid measured on the event
+    loop's monotonic clock, so the time spent inserting does not push later
+    batches back. A batch that overruns its slot skips the missed slots
+    rather than firing several batches back to back.
+
     :param once: Insert a single batch and return instead of polling.
     """
     _ensure_wal()
     await create_tables()
+    loop = asyncio.get_running_loop()
+    next_run = loop.time()
     while True:
         batch = build_batch()
         await insert_payments(batch)
@@ -269,7 +276,13 @@ async def run(*, once: bool = False) -> None:
         logger.info("inserted %d payments ($%.2f)", len(batch), total_cents / 100)
         if once:
             return
-        await asyncio.sleep(POLL_SECONDS)
+        next_run += POLL_SECONDS
+        now = loop.time()
+        if next_run <= now:
+            skipped = math.floor((now - next_run) / POLL_SECONDS) + 1
+            logger.warning("batch overran its slot; skipping %d slot(s)", skipped)
+            next_run += skipped * POLL_SECONDS
+        await asyncio.sleep(next_run - now)
 
 
 def main() -> None:
