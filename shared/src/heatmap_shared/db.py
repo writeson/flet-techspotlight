@@ -16,15 +16,15 @@ from pathlib import Path
 def _find_repo_root() -> Path | None:
     """Walk up from the current directory looking for the repository root.
 
-    The generated ``pyrefly.toml`` (repo root) and ``.git`` (working clone)
-    both serve as markers.
+    The workspace ``uv.lock`` (only ever at the repo root) and ``.git``
+    (working clone) both serve as markers.
 
     :returns: The repository root, or None when no marker is found (e.g.
         inside a packaged app bundle, where the database simply does not
         exist).
     """
     for candidate in (Path.cwd(), *Path.cwd().parents):
-        if (candidate / "pyrefly.toml").exists() or (candidate / ".git").exists():
+        if (candidate / "uv.lock").exists() or (candidate / ".git").exists():
             return candidate
     return None
 

@@ -35,7 +35,7 @@ single root `uv.lock`:
   (`init_reference_tables.py`, `load_state_boundaries.py`,
   `load_zcta_boundaries.py`, `verify_zcta_population.py`) and
   `audit_dependencies.sh` (pip-audit loop). Also hosts the repo's dev
-  tooling as its `[dependency-groups].dev`: `pre-commit`, `pyrefly`,
+  tooling as its `[dependency-groups].dev`: `pre-commit`, `ty`,
   `pip-audit`.
 - `frontend/app/` — the Flet app (`main.py` UI, `database.py` data access)
   plus `[tool.flet]` build config in its `pyproject.toml`. Build output
@@ -47,16 +47,21 @@ single root `uv.lock`:
   (flat module layout, not a package).
 - `shared/` — `heatmap_shared`, the only installable package (hatchling):
   `db.py` (database location resolution) and `spatialite.py` (extension
-  loading helpers). Workspace source of `frontend/app` and
-  `frontend/tests`.
+  loading helpers). Used by the backend members only: `frontend/app`
+  keeps its own copy of this logic in `database.py`, because flet's
+  packaging pip-installs `[project].dependencies` and cannot resolve
+  workspace path dependencies.
 - `database/` — fully git-ignored: the live `heatmap_data.db` plus
   `data_src/` (census CSVs and shapefiles). CI does not have these, which
   is why CI only byte-compiles the backend instead of running it.
 - `docs/` — `database-design.md` (schema + generator spec) and images.
-- `pyrefly.toml` — type-checker config: scopes to `backend` + `frontend`,
-  disables `missing-import` (third-party deps live in separate venvs the
-  hook environment cannot see), `search-path` covers the flat module layout.
-- `.pre-commit-config.yaml` — file hygiene, ruff lint/format, pyrefly,
+- `pyproject.toml` (root) — workspace definition plus the `[tool.ty.*]`
+  type-checker config: checks `backend`, `frontend` and `shared`; resolves
+  third-party imports from the root `.venv`; `root` lists each script
+  directory to cover the flat module layout; unresolved imports of the known
+  third-party packages are suppressed (CI's lint job only syncs
+  `backend/tools`).
+- `.pre-commit-config.yaml` — file hygiene, ruff lint/format, ty,
   pip-audit.
 - `.github/workflows/ci.yml` and `PULL_REQUEST_TEMPLATE.md`.
 
@@ -65,8 +70,9 @@ single root `uv.lock`:
 All commands assume `uv` is installed.
 
 ```bash
-# Sync every member's dependencies into the workspace-root .venv (run from the repo root)
-uv sync
+# Sync every member's dependencies into the workspace-root .venv (run from the repo root;
+# plain `uv sync` installs only the dependency-free root project and removes the rest)
+uv sync --all-packages
 
 # Run the Flet app (desktop, or --web for web)
 cd frontend/app && uv run flet run --web
@@ -86,14 +92,14 @@ uv run python verify_zcta_population.py
 
 # Lint, type check, dependency audit (what pre-commit runs)
 uv run --project backend/tools pre-commit run --all-files
-uv run --project backend/tools pyrefly check
+uv run --project backend/tools ty check
 backend/tools/audit_dependencies.sh
 ```
 
 `uv run` from any member directory (or `uv run --project <member>` from the
 root) executes against the **workspace-root `.venv`**, which consolidates
-every member's dependencies — one `uv sync` at the root is enough for local
-work. Per-member `.venv` directories also exist (CI syncs them with
+every member's dependencies — one `uv sync --all-packages` at the root is
+enough for local work. Per-member `.venv` directories also exist (CI syncs them with
 `uv sync --locked --project <member>`); they are not what plain `uv run`
 picks.
 
@@ -107,7 +113,7 @@ There are no app settings files — the only environment knob is
 `HEATMAP_DATA_DB`, which overrides the database location for any process
 (shared resolution in `shared/src/heatmap_shared/db.py`: env var, else
 `<repo-root>/database/heatmap_data.db`, found by walking up from the cwd
-for `pyrefly.toml` or `.git`).
+for `uv.lock` or `.git`).
 
 The writer enables WAL once at startup (a persistent database-level
 setting); readers set `busy_timeout=5000`. Missing database files are
@@ -142,14 +148,14 @@ backend/app/main.py" and loaders target the default path.
   expectations) fails on a stale lockfile.
 - **`heatmap-shared` installs non-editable** (`editable = false` in the
   workspace sources) — after editing `shared/src/heatmap_shared/`, run
-  `uv sync` so the installed copy refreshes.
+  `uv sync --all-packages` so the installed copy refreshes.
 - **`frontend/tests` deps must stay in sync with `frontend/app` runtime
   deps** (see Testing).
 - **`/database/` is fully git-ignored**, including `data_src/` census
   files — a fresh clone has no database and no reference data; loaders must
   be re-run locally from source files that are not in git.
 - **Flat module layout**: apps import siblings (`from database import
-  ...`), resolved by pyrefly's `search-path` and the tests' `pythonpath` —
+  ...`), resolved by ty's `[tool.ty.environment] root` and the tests' `pythonpath` —
   don't convert to packages without updating both configs.
 - **Xcode 27 deployment-target patches**: flet's build template hardcodes
   iOS 13.0 / macOS 11.0, which Xcode 27 refuses; the sed + Podfile patches
@@ -166,7 +172,7 @@ backend/app/main.py" and loaders target the default path.
 (Python 3.15, uv-cached):
 
 - **lint** — `pre-commit run --all-files` (file hygiene, ruff lint/format,
-  pyrefly).
+  ty).
 - **backend** — syncs `backend/app` and `backend/tools`, byte-compiles the
   generator sources (full data verification needs the git-ignored census
   files and database, which CI lacks).
@@ -196,7 +202,7 @@ backend/app/main.py" and loaders target the default path.
 - Five workspace members; `shared` is the only installable package
   (hatchling), the other four are script/app directories
   (`[tool.uv] package = false`).
-- `pip-audit`, `pre-commit`, and `pyrefly` are dev dependencies of
+- `pip-audit`, `pre-commit`, and `ty` are dev dependencies of
   `backend/tools` — no global installs; everything else runs from the
   workspace environment.
 - `audit_dependencies.sh` audits the four app projects' locked deps

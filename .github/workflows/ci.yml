@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   lint:
-    # pre-commit: file hygiene + ruff lint/format + pyrefly type check
+    # pre-commit: file hygiene + ruff lint/format + ty type check
     # across all four uv projects.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: "3.15"
           enable-cache: true
-      - name: Sync tools project (pre-commit + pyrefly dev deps)
+      - name: Sync tools project (pre-commit + ty dev deps)
         run: uv sync --locked --project backend/tools
       - name: Run pre-commit hooks
         run: uv run --project backend/tools pre-commit run --all-files

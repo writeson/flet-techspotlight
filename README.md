@@ -134,7 +134,7 @@ uv run python verify_zcta_population.py
 `.github/workflows/ci.yml` runs on every push to `main` and pull request:
 
 - **lint** — `pre-commit run --all-files` (file hygiene, `ruff` lint/format,
-  `pyrefly` type check)
+  `ty` type check)
 - **backend** — syncs `backend/app` and `backend/tools`, byte-compiles the
   generator sources
 - **frontend-tests** — runs the Flet integration suite via
@@ -143,10 +143,14 @@ uv run python verify_zcta_population.py
 
 ## Pre-commit hooks
 
-The repo runs file-hygiene checks plus `ruff` lint/format, `pyrefly`
-type checking, and `pip-audit` dependency-vulnerability scanning on every
-commit, via [pre-commit](https://pre-commit.com/). All runners are dev
-dependencies of `backend/tools`, so no global install is needed:
+The repo runs file-hygiene checks plus `ruff` lint/format, Astral's
+[`ty`](https://docs.astral.sh/ty/) type checking, and `pip-audit`
+dependency-vulnerability scanning on every commit, via
+[pre-commit](https://pre-commit.com/). `pre-commit` itself is a dev
+dependency of `backend/tools`, and the hooks install their own pinned tool
+versions, so no global install is needed. ty's configuration lives in the
+`[tool.ty.*]` tables of the root `pyproject.toml`; run it on its own with
+`uv run --project backend/tools ty check`:
 
 ```bash
 cd backend/tools
