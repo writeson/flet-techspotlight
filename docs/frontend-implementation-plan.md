@@ -8,25 +8,28 @@ builds on the backend work in `docs/backend-implementation-plan.md`, which is
 implemented: merchants, 10-second batches of 500–2000 payments, Alembic
 migrations and 24-hour retention.
 
-The app must run as **packaged iOS and Android builds** (Q1), which can't
-read the database file on the developer's machine. So this plan also adds a
-**read-only REST API to the backend application**, and the app gets all its
-data from that API.
+The app must run as **iOS and Android builds in the simulators** on the
+developer's Mac (Q1), which can't read the database file directly. So this
+plan also adds a **read-only REST API to the backend application**, served
+over **plain HTTP on the Mac's localhost** (Q16). The app gets all its data
+from that API on every platform (Q14). Everything runs on one Mac; real
+phones and other networks are out of scope.
 
 ## Goals
 
 - Show a **US map colored by payment activity**: each state's polygon is
-  filled on a **blue (low) to red (high)** color scale. When the user zooms
-  into a state, its zip-code areas (ZCTAs) are drawn as polygons on the same
-  scale. Nothing on the map is drawn as circles.
+  filled on a **blue (low) to red (high)** color scale. Selecting a state
+  highlights its polygon outline (Q13). Nothing on the map is drawn as
+  circles, and there is no zip-code drill-down on the map.
 - **Update live** every 20 s (Q5). The generator inserts a batch every 10 s.
-- Let the user **filter and drill down**: pick a state from the dropdown or
-  by tapping the map, switch the metric (payment count or dollar volume),
-  and change the time window.
+- Let the user **filter**: pick a state from the dropdown or by tapping the
+  map, switch the metric (payment count or dollar volume), and change the
+  time window.
 - Show **summary numbers and a trend**: payments and volume in the window,
   payments per second, a per-minute line chart, top states and top merchants.
-- **Run everywhere from one Python codebase**: iOS, Android, desktop and
-  web, built with Flet's own extensions rather than embedded web views.
+- **Run everywhere from one Python codebase**: the iOS simulator, the
+  Android emulator, desktop and web, built with Flet's own extensions
+  rather than embedded web views.
 
 ## Current state
 
@@ -37,45 +40,42 @@ data from that API.
 - `frontend/app/database.py` reads the SQLite file directly with aiosqlite:
   `open_db()`, `load_payments_summary(state_abbr)`,
   `load_state_abbreviations()`, and the SpatiaLite point lookups
-  `find_state_at` and `find_zcta_at`. A packaged mobile app can't use any
-  of it: the file is on the developer's machine, and the mobile builds
-  have no SpatiaLite.
+  `find_state_at` and `find_zcta_at`. A mobile build can't use any of it:
+  the app runs inside the simulator's sandbox, not the repo, and the
+  mobile builds have no SpatiaLite.
 - `backend/app/main.py` is the payments generator only. There is no
   server, and no network API.
 - `frontend/tests/test_main.py` holds the single counter test. Tests run in
   host mode (`flet test --tests-dir .`) against the real database file.
 - **Dependencies**: `flet>=1.1.4` and `aiosqlite`. `frontend/tests` must
   mirror the app's runtime dependencies (see `AGENTS.md`).
-- **Geometry in the database**:
-  - `us_state_boundaries`: 56 SpatiaLite MULTIPOLYGONs at 1:500k, about
-    5 MB in total, plus centroid columns.
-  - `zcta_boundaries`: 33,791 polygons, about 97 MB, plus plain
-    `centroid_lon` / `centroid_lat` columns.
-  - Neither is in git: `database/` is fully git-ignored.
+- **Geometry in the database**: `us_state_boundaries` holds 56 SpatiaLite
+  MULTIPOLYGONs at 1:500k, about 5 MB in total, plus centroid columns. It
+  isn't in git: `database/` is fully git-ignored.
 
 ## Architecture
 
 ```
- iOS / Android / desktop / web                 developer machine (or a server)
-┌──────────────────────────────┐   HTTP/JSON   ┌──────────────────────────────────┐
-│ Flet app (frontend/app)      │ ────────────▶ │ backend/app (one asyncio process)│
-│  api_client.py (httpx)       │   every 20 s  │  ├─ payments generator (10 s)    │
-│  bundled assets/geo/*.json   │ ◀──────────── │  └─ REST API (FastAPI + uvicorn) │
-│  colors, geometry, UI        │               │          │ read-only              │
-└──────────────────────────────┘               │          ▼                        │
-                                               │  database/heatmap_data.db (WAL)   │
-                                               └──────────────────────────────────┘
+ everything on one Mac
+┌──────────────────────────────┐                  ┌──────────────────────────────────┐
+│ Flet app (frontend/app)      │   HTTP / JSON    │ backend/app (one asyncio process)│
+│  desktop, web, iOS simulator │ ───────────────▶ │  ├─ payments generator (10 s)    │
+│  → http://localhost:8000     │   every 20 s     │  └─ REST API (FastAPI + uvicorn) │
+│  Android emulator            │ ◀─────────────── │     on 127.0.0.1:8000            │
+│  → http://10.0.2.2:8000      │                  │          │ read-only              │
+│  bundled assets/geo/*.json   │                  │          ▼                        │
+└──────────────────────────────┘                  │  database/heatmap_data.db (WAL)   │
+                                                  └──────────────────────────────────┘
 ```
 
-- **The app no longer opens the database.** `database.py` is replaced by
-  `api_client.py`, and `aiosqlite` leaves the app's dependencies. Desktop
-  and web use the API too, so there is one data path to build and test
-  (Q14).
-- **The backend owns all SQL.** The aggregate queries this plan needs move
-  into the backend, next to the schema and its migrations.
+- **The app never opens the database, on any platform** (Q14).
+  `database.py` is replaced by `api_client.py`, and `aiosqlite` leaves the
+  app's dependencies. Desktop and web use the same API as the simulators,
+  so there is one data path to build and test.
+- **The backend owns all SQL.** The aggregate queries this plan needs live
+  in the backend, next to the schema and its migrations.
 - **State geometry ships inside the app** as a bundled asset, so the map
-  draws instantly and offline. The API returns only numbers, plus ZCTA
-  shapes for the state being viewed.
+  draws instantly and offline. The API returns only numbers.
 
 ## REST API (backend application)
 
@@ -86,14 +86,16 @@ data from that API.
   generator loop and `uvicorn.Server.serve()` together with
   `asyncio.gather`, so one command runs the whole backend.
 - New flags:
-  - `--host` (default `127.0.0.1`) and `--port` (default `8000`). Use
-    `--host 0.0.0.0` so a phone on the same network can reach it.
+  - `--host` (default `127.0.0.1`) and `--port` (default `8000`). The
+    default host is all the simulators need (see
+    [Plain HTTP for the simulators](#plain-http-for-the-simulators)), so
+    the API is never reachable from the network.
   - `--no-api` runs the generator alone, as today.
   - `--api-only` serves the API without generating, for example against a
     copy of the database or in tests.
-- At startup the server logs the URLs a device can use, such as
-  `http://192.168.1.20:8000`. The iOS simulator can use `localhost`, and
-  the Android emulator `10.0.2.2`.
+- At startup the server logs the URLs to use: `http://localhost:8000` for
+  desktop, web and the iOS simulator, and `http://10.0.2.2:8000` for the
+  Android emulator.
 - The API checks the schema revision at startup, like the generator does
   (`require_schema_head`).
 
@@ -102,9 +104,9 @@ data from that API.
 - The API only reads. It opens SQLite in **read-only mode**
   (`file:...?mode=ro`) through its own SQLAlchemy async engine, with
   `busy_timeout=5000`. WAL lets it read while the generator writes.
-- **One query per refresh, however many devices.** Responses are cached in
-  memory per `(endpoint, parameters)` for 5 s. Ten phones polling every
-  20 s cost about the same as one.
+- **One query per refresh, however many clients.** Responses are cached in
+  memory per `(endpoint, parameters)` for 5 s, so desktop, web and both
+  simulators running at once cost about the same as one client.
 - Query code lives in `backend/app/queries.py`, separate from the route
   handlers, so it can be tested on its own.
 
@@ -122,43 +124,58 @@ read. FastAPI publishes the OpenAPI description at `/docs` and
 | `/api/v1/states` | none | `[{fips, abbr, name}]`, the 50 states and DC |
 | `/api/v1/dashboard` | `window` (seconds), `state` (optional), `top` (default 10) | Everything one refresh needs, in one round trip: per-state activity, KPIs, the per-minute series, top states and top merchants |
 | `/api/v1/activity/states` | `window` | `[{state, count, sum_cents}]` |
-| `/api/v1/activity/zctas` | `window`, `state` (required) | `[{zcta5, count, sum_cents}]` for one state |
 | `/api/v1/kpis` | `window`, `state` | `count`, `sum_cents`, `per_second` |
 | `/api/v1/timeseries` | `minutes` (default 60), `state` | `[{minute, count, sum_cents}]` |
 | `/api/v1/merchants/top` | `window`, `state`, `n`, `brand` (optional, e.g. `Aspen Dental`) | `[{id, name, brand, specialty, city, state, count, sum_cents}]` |
-| `/api/v1/geometry/zctas/{state}` | none | Simplified ZCTA polygons for one state (see [Geometry](#geometry-bundled-state-shapes-on-demand-zcta-shapes)); served with an `ETag` and a long cache lifetime |
 
-- **The app's refresh uses `/dashboard`.** It is one request every 20 s,
-  which matters on a phone. The single-purpose endpoints serve drill-down
-  (`/activity/zctas` when a state is selected) and debugging.
+- **The app's refresh uses only `/dashboard`.** It is one request every
+  20 s, which keeps each refresh to a single round trip. The single-purpose endpoints exist for
+  scripts, other clients and debugging, and share the same query code.
+- **Per-state activity always covers every state**, even when a state is
+  selected, so the map stays colored while the panel numbers filter to
+  the selection.
 - **Validation.** `window` must be one of 300, 900 or 3600 (Q4), and
   `state` one of the abbreviations in `us_states`. Anything else is a 422
   with FastAPI's standard error body.
 - **Response models** are Pydantic classes in `backend/app/schemas.py`. They
   define the OpenAPI schema, and the app's client parses the same JSON
   shapes.
-
-### Security and transport
-
-- **No authentication by default.** The API is read-only and serves
-  synthetic data. Binding to `127.0.0.1` keeps it private unless
-  `--host 0.0.0.0` is given. An optional shared key
-  (`HEATMAP_API_KEY`, sent in an `X-API-Key` header) is available for
-  demos on shared networks (Q15).
+- **No authentication** (Q15). The API is read-only, serves synthetic demo
+  data, and listens only on the Mac's localhost.
 - **CORS** is off by default. `flet run --web` makes its requests from the
   Python server, not the browser, so it doesn't need CORS. A static web
   build (`flet build web`, Python running in the browser) would, so
   `--cors-origin` can allow it.
-- **Plain HTTP and the mobile platforms.** iOS (App Transport Security) and
-  Android 9+ (cleartext traffic) block plain `http://` by default.
-  Recommended for a LAN demo (Q16): allow local-network HTTP in the build
-  settings. That means iOS `NSAppTransportSecurity` →
-  `NSAllowsLocalNetworking`, plus `NSLocalNetworkUsageDescription` for the
-  local network permission prompt, and Android cleartext traffic.
-  `flet build` passes iOS `Info.plist` keys through its configuration;
-  how it sets Android's cleartext attribute must be confirmed in the
-  Phase 0 spike. The fallback is to serve HTTPS, for example through a
-  tunnel such as `cloudflared`, and leave the default platform rules on.
+
+### Plain HTTP for the simulators
+
+The API is plain `http://` (Q16), with no certificates and no tunnel. That
+works because every client runs on the same Mac:
+
+| Client | API address | Why it works |
+|---|---|---|
+| Desktop (`flet run`), web (`flet run --web`) | `http://localhost:8000` | Same machine as the backend |
+| iOS simulator | `http://localhost:8000` | The simulator shares the Mac's network, including its localhost |
+| Android emulator | `http://10.0.2.2:8000` | The emulator's built-in alias for the Mac's localhost |
+
+- **Platform HTTP rules.** iOS (App Transport Security) and Android 9+
+  (cleartext traffic) block plain HTTP by default, but those rules are
+  enforced by each platform's own networking libraries. The Flet app makes
+  its requests from Python (`httpx` over Python's sockets), which those
+  rules most likely don't cover, so no exceptions should be needed. **The
+  Phase 0 spike confirms this.** If either platform does block it, the
+  build adds the narrowest opt-out:
+  - iOS: `NSAppTransportSecurity` → `NSAllowsLocalNetworking` in
+    `Info.plist`, which allows HTTP to `localhost` only, through `flet
+    build`'s `Info.plist` settings.
+  - Android: a network security config allowing cleartext to `10.0.2.2`
+    only.
+- **No local-network permission prompt.** `localhost` and `10.0.2.2` both
+  stay on the Mac, so iOS doesn't ask for local-network access and the
+  backend never listens on the Wi-Fi.
+- **Real phones are out of scope.** They would need the backend on the
+  network (`--host 0.0.0.0`) and the Mac's network address, and probably
+  the opt-outs above. Nothing in this design prevents adding that later.
 
 ### Dependencies
 
@@ -180,18 +197,18 @@ The plan uses these parts of it:
 | Need | flet-map API |
 |---|---|
 | Map canvas, camera, zoom limits | `Map(layers=..., initial_camera_fit=..., min_zoom, max_zoom, bgcolor)` |
-| State coloring | `PolygonLayer` of `PolygonMarker(coordinates, color, border_color, label)`, one per state |
-| ZCTA coloring (drill-down) | A second `PolygonLayer`, with the selected state's ZCTA polygons |
-| Labels and pins | `MarkerLayer` of `Marker(content=...)` |
+| State coloring and the selected outline | `PolygonLayer` of `PolygonMarker(coordinates, color, border_color, border_stroke_width, label)`, one per state |
+| State labels | `MarkerLayer` of `Marker(content=...)` |
 | Optional base map | `TileLayer(url_template=...)` plus `SimpleAttribution` |
-| Interaction | `on_tap` (`MapTapEvent` gives lat/lon), `on_position_change` (zoom level), `move_to`, `zoom_to`, `center_on` |
+| Interaction | `on_tap` (`MapTapEvent` gives lat/lon), `move_to`, `zoom_to`, `center_on` |
 
 `CircleLayer` is not used.
 
-**Base map: none by default.** The map draws only polygons on a plain
-background. That needs no tile server (the map draws offline, and tests
-stay network-free per `AGENTS.md`), avoids tile-server usage policies, and
-looks clean for a heatmap. A `TileLayer` can be switched on later (Q2).
+**Base map: none by default.** The map draws only the state polygons on a
+plain background. That needs no tile server (the map draws offline, and
+tests stay network-free per `AGENTS.md`), avoids tile-server usage
+policies, and looks clean for a heatmap. A `TileLayer` can be switched on
+later (Q2).
 
 ### Charts: `flet-charts` 1.1.4
 
@@ -213,61 +230,55 @@ or merchants. It also pins `flet==1.1.4`.
   tooltips also give the numbers, so the map never depends on color alone.
 - **Log scale.** State values span more than 50× (California versus
   Wyoming), so the nine steps are equal widths in log space, between the
-  smallest and largest nonzero values in the current view. Otherwise a few
-  large states would be red and every other state blue.
+  smallest and largest nonzero state values in the current window.
+  Otherwise a few large states would be red and every other state blue.
+- **The scale always spans all states.** Selecting a state doesn't rescale
+  the colors, so a state's color means the same thing whether or not it is
+  selected.
 - **No payments** gets a neutral gray fill (`#bdbdbd` in light mode,
   `#424242` in dark), not the lowest blue.
-- **The scale is relative to the view.** For the whole country it spans
-  the states; for a selected state it spans that state's ZCTAs. The legend
-  shows the step boundaries in the current metric's units ("12 – 40
-  payments", "$1.2k – $3.8k").
+- **The legend** shows the step boundaries in the current metric's units
+  ("120 – 400 payments", "$12k – $38k").
 - **Both themes use the same fill colors.** Borders and labels change per
   theme: dark gray borders on light backgrounds, light gray on dark.
 - `colors.py` holds the palette and the bucketing. It doesn't import Flet,
   so it is unit-tested directly.
 
-### Geometry: bundled state shapes, on-demand ZCTA shapes
+### Selected state: a highlighted outline
 
-Drawing the full 1:500k outlines (about 5 MB for states) on every update
-would be slow, and phones have no SpatiaLite. So:
+Selecting a state (Q13) keeps its fill color and highlights its **polygon
+outline**: a thick border (4 px versus 1 px) in a contrasting color, black
+in light mode and white in dark mode, drawn on top of the neighboring
+states. The other states stay as they are. The camera fits the state's
+bounding box, and the side panel's numbers, chart and top lists filter to
+it. There is no zip-code layer.
 
-- **State shapes are a bundled asset.** A new tool,
-  `backend/tools/export_map_geometry.py`, reads `cb_2020_us_state_500k`
-  with geopandas (already a `backend/tools` dependency). It simplifies the
-  outlines (Douglas-Peucker, about 0.01° tolerance, checked visually) and
-  writes `frontend/app/assets/geo/us_states.json`: per state, the FIPS
-  code, abbreviation, name, centroid, bounding box and simplified rings.
-  Target size: under 400 KB. **The asset is committed to git** (Q9). It is
-  derived from public-domain Census data, and committing it means a fresh
-  clone, CI and every mobile build can draw the map without the
-  git-ignored source files.
-- **ZCTA shapes come from the API, one state at a time.** The same tool
-  writes one simplified file per state, with a coarser tolerance of about
-  0.005°, to `backend/app/geo/zcta/{STATE}.json`. These are generated
-  locally and git-ignored, like the database. Texas, the largest, has about
-  1,900 ZCTAs; the target is under 1 MB per state file. The API serves them
-  at `/api/v1/geometry/zctas/{state}` with an `ETag`, and the app caches
-  each state's file after the first download.
-- **Only the selected state's ZCTAs are drawn**, never the whole country.
-  Each refresh recolors the existing polygons; it doesn't rebuild them.
-- **Fallback if per-state ZCTA polygons are too slow** (measured in Phase 0,
-  especially on a phone): draw **3-digit zip areas** (ZIP3, the first three
-  digits of the zip code) instead. They are unions of ZCTAs, with 900 or so
-  nationwide and 20–100 per state, so each state is a much lighter drawing
-  that is still colored polygons.
-- **Tap-to-select works on every platform.** It runs a point-in-polygon test
-  in pure Python (ray casting) against the 56 simplified state shapes
-  already in memory, about 30 lines with no new dependency. Inside a
-  selected state, the same test runs against its ZCTA shapes.
-  `find_state_at` and `find_zcta_at` (SpatiaLite) are no longer needed.
+### Geometry: a bundled, simplified state asset
+
+Drawing the full 1:500k outlines (about 5 MB) on every update would be
+slow, and the mobile builds have no SpatiaLite. So:
+
+- A new tool, `backend/tools/export_map_geometry.py`, reads
+  `cb_2020_us_state_500k` with geopandas (already a `backend/tools`
+  dependency). It simplifies the outlines (Douglas-Peucker, about 0.01°
+  tolerance, checked visually) and writes
+  `frontend/app/assets/geo/us_states.json`: per state, the FIPS code,
+  abbreviation, name, centroid, bounding box and simplified rings. Target
+  size: under 400 KB.
+- **The asset is committed to git** (Q9). It is derived from public-domain
+  Census data, and committing it means a fresh clone, CI and every mobile
+  build can draw the map without the git-ignored source files.
+- **Tap-to-select works on every platform.** It runs a point-in-polygon
+  test in pure Python (ray casting) against the 56 simplified state shapes
+  already in memory, about 30 lines with no new dependency. `find_state_at`
+  and `find_zcta_at` (SpatiaLite) are no longer needed.
 
 ### Live updates: polling the API
 
 The app polls; nothing is pushed. One background task (`page.run_task`)
 runs every `REFRESH_SECONDS = 20` (Q5). Each run:
 
-1. Requests `/api/v1/dashboard` for the current filter, plus
-   `/api/v1/activity/zctas` when a state is selected.
+1. Requests `/api/v1/dashboard` for the current filter.
 2. Updates only the controls whose values changed (polygon colors,
    numbers, chart points), then calls `page.update()` once.
 3. Skips a cycle if the previous refresh is still running, rather than
@@ -285,33 +296,31 @@ from 5 s up to 60 s, then return to the normal cycle once a request
 succeeds. If `/health` reports that `latest_payment_at` is more than a
 minute old, the header says "Generator stopped".
 
-### Server address (settings)
+### Server address
 
-A packaged app has no environment variables, so the server address is a
-setting:
+Every client runs on the same Mac, so the address is fixed per platform and
+there is no settings screen. `settings.py` picks it from `page.platform`:
 
-- On first launch, or when the server can't be reached, a **Settings**
-  dialog asks for the server URL, prefilled with a sensible default for the
-  platform: `http://localhost:8000` on desktop, web and the iOS simulator,
-  and `http://10.0.2.2:8000` on the Android emulator. It has a **Test
-  connection** button that calls `/api/v1/health`.
-- The URL is saved with Flet's client storage (shared preferences on the
-  device), so it is asked for once.
-- On desktop, the `HEATMAP_API_URL` environment variable overrides the
-  saved value, for scripts and tests.
-- A gear icon in the header reopens the dialog.
+- Android: `http://10.0.2.2:8000` (the emulator's alias for the Mac).
+- Everything else, including iOS: `http://localhost:8000`.
+- The `HEATMAP_API_URL` environment variable overrides it on desktop and
+  web, for tests and for a backend on another port.
+
+If the backend isn't running, the app shows "Offline" and keeps retrying
+(see Network problems above), and the empty state says to start
+`backend/app/main.py`.
 
 ## Screen design
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ US Payments Heatmap       ● Live · updated 14:32:05  [⏸] [☀/☾] [⚙]  │
+│ US Payments Heatmap            ● Live · updated 14:32:05   [⏸] [☀/☾] │
 ├───────────────────────────────────────────────┬──────────────────────┤
 │                                               │ State   [All states▾]│
 │                                               │ Metric  (Count|$)    │
 │              MAP (flet-map)                   │ Window  (5m|15m|1h)  │
 │   state polygons, blue (low) → red (high);    │──────────────────────│
-│   the selected state's ZCTA polygons          │ 128,430 payments     │
+│   the selected state has a thick outline      │ 128,430 payments     │
 │                                               │ $6.52M volume        │
 │                                               │ 142 payments/s       │
 │ ┌ low ■■■■■■■■■ high ┐          [AK] [HI] [US] │──────────────────────│
@@ -323,9 +332,10 @@ setting:
 ```
 
 - **Responsive layout.** `ResponsiveRow`: on tablets, desktop and wide web
-  windows, the map takes 8 of 12 columns beside the side panel. On phones
-  and narrow windows, the map fills the top of the screen and the panel
-  scrolls below it. Phones in landscape use the side-by-side layout.
+  windows, the map takes 8 of 12 columns beside the side panel. On
+  phone-sized screens and narrow windows, the map fills the top of the screen and the panel
+  scrolls below it. A phone-sized screen in landscape uses the
+  side-by-side layout.
 - **Legend.** Nine swatches from blue to red with the step boundaries in
   the current metric's units, plus a gray "no payments" swatch.
 - **Alaska, Hawaii and territories.** The map is geographic, so it opens
@@ -335,20 +345,19 @@ setting:
   fill scale is the same in both, and borders and labels change per theme
   (see [Color scale](#color-scale-blue-low-to-red-high)).
 - **Touch targets.** Chips, toggles and buttons are at least 48 dp, for
-  phones.
+  the mobile layouts.
 - **The counter and floating action button are removed** (Q6).
 
 ## Interaction design
 
 | Action | Result |
 |---|---|
-| Pick a state in the dropdown, or tap a state on the map | The selection highlights (thicker border), the camera moves to the state's bounding box, the state's ZCTA polygons appear colored on their own blue-to-red scale, and the panel numbers filter to the state |
-| Tap outside any state, press **US**, or pick "All states" | Selection clears, the camera returns to the contiguous US, and the ZCTA polygons hide |
+| Pick a state in the dropdown, or tap a state on the map | The state's polygon outline is highlighted, the camera fits the state, and the panel numbers, chart and top lists filter to it. Its fill color doesn't change. |
+| Tap outside any state, press **US**, or pick "All states" | The outline highlight clears, the camera returns to the contiguous US, and the panel shows national numbers |
 | Change the metric (Count or $) | Polygon colors, legend and charts switch metric |
 | Change the window (5m / 15m / 1h) | All numbers and colors recompute for the new window |
-| Hover a state or ZCTA (desktop and web) | A tooltip shows the name, payment count and volume in the window |
-| Tap a ZCTA in a selected state (all platforms) | A card at the bottom of the map shows the zip code, its city, count and volume. On phones this stands in for hover tooltips. |
-| Tap the gear icon | The Settings dialog opens (server URL, test connection) |
+| Hover a state (desktop and web) | A tooltip shows the state name, payment count and volume in the window |
+| Tap a state (iOS and Android) | Selects it as above; the panel's first tile shows the state name with its count and volume, standing in for hover tooltips |
 
 ## App modules
 
@@ -360,22 +369,22 @@ frontend/app/
   main.py          # ft.run(main): builds the page, wires state + refresh
   api_client.py    # httpx.AsyncClient wrapper: typed calls to /api/v1, timeouts, retries
   models.py        # dataclasses the UI uses (StateActivity, Kpis, Point, TopMerchant, ...)
-  settings.py      # server URL: client storage, env override, platform defaults
+  settings.py      # API base URL per platform (localhost or 10.0.2.2), env override
   geometry.py      # loads assets/geo/us_states.json; point-in-polygon; bboxes
   colors.py        # blue-to-red palette, log-scale bucketing, legend stops
-  heatmap.py       # builds and updates the flet-map Map and its polygon layers
+  heatmap.py       # builds and updates the flet-map Map and its state polygon layer
   panel.py         # side panel: filters, KPI tiles, charts, top lists
   app_state.py     # dataclass: selected state, metric, window, paused, last update
   refresh.py       # the polling task: request → diff → page.update(); backoff
   assets/geo/us_states.json
 ```
 
-`database.py` is deleted. The pure-logic modules (`models`, `geometry`,
-`colors`, `app_state`) don't import Flet, so they can be unit-tested
-quickly. `api_client.py` parses JSON into `models.py` dataclasses, so the
-UI never sees raw JSON. It must stay self-contained (no `heatmap-shared`
-import), because `flet build` packaging can't resolve workspace
-dependencies.
+`database.py` is deleted. The pure-logic modules (`models`, `settings`,
+`geometry`, `colors`, `app_state`) don't import Flet, so they can be
+unit-tested quickly. `api_client.py` parses JSON into `models.py`
+dataclasses, so the UI never sees raw JSON. It must stay self-contained (no
+`heatmap-shared` import), because `flet build` packaging can't resolve
+workspace dependencies.
 
 ## Dependencies and build
 
@@ -388,10 +397,11 @@ dependencies.
   the dependencies, but adding them changes the generated Flutter project.
   **Reapply the Xcode 27 deployment-target patches** (README) after the
   first build.
-- **Mobile builds.** `flet build ipa` and `flet build apk`, with the
-  local-network transport settings from
-  [Security and transport](#security-and-transport) in `[tool.flet]`.
-  The geometry asset is bundled automatically from `assets/`.
+- **Simulator builds.** The iOS simulator build (see the README's
+  "iOS simulator" section) and `flet build apk` installed on the Android
+  emulator. The Android build needs the `INTERNET` permission, even for
+  `10.0.2.2`. HTTP opt-outs are added only if Phase 0 shows they are
+  needed. The geometry asset is bundled automatically from `assets/`.
 - Your cached Flet desktop client is the "desktop-full" variant, which
   should include the official extensions under `flet run`. Phase 0 checks
   this before anything depends on it.
@@ -405,23 +415,23 @@ dependencies.
   fixture plus generated merchants and payments). They check every
   endpoint's numbers against direct SQL, parameter validation (422s), the
   5 s cache, the schema-revision check, and that the API never writes.
-- **Contract fixtures.** A backend test saves a real `/dashboard`,
-  `/activity/zctas` and `/health` response to
-  `frontend/tests/fixtures/api/*.json`, and fails if the committed copies
-  are out of date. The frontend tests parse those files, so a change to the
-  API's JSON breaks the frontend tests rather than the running app.
+- **Contract fixtures.** A backend test saves a real `/dashboard` and
+  `/health` response to `frontend/tests/fixtures/api/*.json`, and fails if
+  the committed copies are out of date. The frontend tests parse those
+  files, so a change to the API's JSON breaks the frontend tests rather
+  than the running app.
 - **App unit tests** (no Flet host needed): color bucketing and the log
   scale (the lowest value is step 1, the highest step 9, zero is gray),
   point-in-polygon on the real asset (a known point in Ohio returns OH; a
   point in the Gulf returns None), `api_client` parsing the contract
-  fixtures, and backoff timing.
+  fixtures, the per-platform API address, and backoff timing.
 - **UI tests** (host mode, `flet_app` fixture): the app points
   `HEATMAP_API_URL` at a small stub server that the test starts on a free
-  local port and that serves the contract fixtures. No backend process and
-  no real database are needed. Controls are found by `key`:
+  local port and that serves the contract fixtures. No backend process or
+  real database is needed. Controls are found by `key`:
   - the app loads and shows the fixture's KPI numbers;
-  - picking "OH" in the state filter changes the numbers and shows the
-    selection;
+  - picking "OH" in the state filter highlights its outline, keeps its
+    fill color, and changes the panel numbers;
   - the metric toggle changes the legend units;
   - stopping the stub server shows "Offline", and restarting it recovers;
   - pause stops the "updated" timestamp from advancing.
@@ -431,10 +441,10 @@ dependencies.
   with no tile layer, so there is no network use beyond the local stub
   server. If the map extension can't render in the CI host, map tests are
   marked to skip there, and the data and panel tests still run.
-- **Manual checklist** per phase: iOS (simulator and a device), Android
-  (emulator and a device), desktop (`flet run`), web (`flet run --web`),
-  narrow and wide layouts, light and dark mode, the generator running
-  versus stopped, and the server unreachable.
+- **Manual checklist** per phase: the iOS simulator, the Android emulator,
+  desktop (`flet run`) and web (`flet run --web`); narrow and wide layouts;
+  light and dark mode; the generator running versus stopped; and the
+  backend not running.
 
 ## Implementation phases
 
@@ -442,50 +452,48 @@ Each phase ends in a runnable app and its own commit.
 
 0. **Spike (one day).** In a scratch branch, add flet-map and flet-charts.
    Render the 56 simplified state polygons, recolor them every second, and
-   draw Texas's ZCTA polygons. Run it under `flet run` (desktop),
+   toggle a thick outline on one. Run it under `flet run` (desktop),
    `flet run --web`, the `flet test` host, the iOS simulator and the
-   Android emulator. Also confirm that an Android build can reach a plain
-   `http://` server on the LAN, and how `flet build` sets that. Deliverable:
-   go/no-go on flet-map, the simplification tolerances, ZCTA versus ZIP3
-   drill-down, and the transport settings.
+   Android emulator. Confirm both simulator builds reach a plain-HTTP test
+   endpoint on the Mac (`localhost` from iOS, `10.0.2.2` from Android) with
+   default transport settings, and add the narrow opt-outs if not.
+   Deliverable: go/no-go on flet-map, the simplification tolerance, and the
+   HTTP settings.
 1. **Geometry export.** `export_map_geometry.py`, the committed state asset,
-   the per-state ZCTA files, and `geometry.py` with point-in-polygon and
-   its tests.
+   and `geometry.py` with point-in-polygon and its tests.
 2. **REST API.** FastAPI and uvicorn in `backend/app`, the new flags,
-   `queries.py`, `schemas.py`, the endpoints, the cache, migration `0005`
-   (composite index), the API tests and contract fixtures, and timing with
-   an hour of generator data.
+   `queries.py`,
+   `schemas.py`, the endpoints, the cache, migration `0005` (composite
+   index), the API tests and contract fixtures, and timing with an hour of
+   generator data.
 3. **App shell.** Remove the counter and `database.py`; add `api_client`,
-   settings, the responsive layout, header, app state, the refresh task
-   with pause and backoff, and theme switching.
+   the per-platform API address, the responsive layout, header, app state,
+   the refresh task with pause and backoff, and theme switching.
 4. **State heatmap.** The state polygon layer, the blue-to-red scale, the
    legend, hover tooltips, and live recoloring.
-5. **Drill-down.** Tap and dropdown selection, camera moves, ZCTA polygons
-   (or ZIP3, per Phase 0) with their own scale, the bottom detail card, and
-   the AK/HI/US chips.
+5. **Selection.** Tap and dropdown selection, the highlighted outline,
+   camera moves, panel filtering, and the AK/HI/US chips.
 6. **Side panel.** KPI tiles, the per-minute `LineChart`, and the top states
    `BarChart`.
 7. **Merchants.** A top merchants list, an "Aspen Dental only" filter
    (`brand` on `/merchants/top`), and merchant counts in tooltips (Q8).
-8. **Mobile builds.** `[tool.flet]` transport and permission settings, app
-   name and icon (Q10), `flet build ipa` and `flet build apk`, and the
-   manual checklist on devices.
+8. **Simulator builds.** `[tool.flet]` app name, bundle ID and icon (Q10),
+   the iOS simulator and Android emulator builds, any HTTP opt-outs from
+   Phase 0, and the manual checklist in both simulators.
 9. **Polish and documentation.** Empty and error states, accessibility
    (contrast, keyboard focus, labels not tied only to color), README
-   screenshots and instructions for running the backend and connecting a
-   phone, and updates to `AGENTS.md` (new modules, dependencies, the asset
-   tool, the API) and `docs/database-design.md`.
+   screenshots and instructions for running the backend and the two
+   simulators, and updates to `AGENTS.md` (new modules,
+   dependencies, the asset tool, the API) and `docs/database-design.md`.
 
 ## Risks
 
 | Risk | Mitigation |
 |---|---|
-| flet-map doesn't run under `flet run`, the test host or on a device | Phase 0 spike. Fall back to drawing the simplified polygons with `ft.canvas` and Flet's own paths, in an equirectangular projection, which needs no extension. |
-| A state's ZCTA polygons (up to about 1,900) are slow to draw or recolor, especially on a phone | Coarser simplification; recolor without rebuilding; fall back to ZIP3 polygons. Measured in Phase 0. |
-| The phone can't reach the server (wrong address, different network, platform transport rules) | The Settings dialog with **Test connection**; the server logs the addresses to use; the README covers the iOS and Android transport settings; HTTPS through a tunnel as a fallback. |
-| Mobile networks are slow or drop out | One `/dashboard` request per refresh; ZCTA shapes cached after the first download; last data stays on screen with an "Offline" header and backoff. |
+| flet-map doesn't run under `flet run`, the test host or in a simulator | Phase 0 spike. Fall back to drawing the simplified polygons with `ft.canvas` and Flet's own paths, in an equirectangular projection, which needs no extension. |
+| A simulator blocks plain HTTP | Checked in Phase 0; the narrow opt-outs (`localhost` on iOS, `10.0.2.2` on Android) fix it. |
+| The backend isn't running, or the emulator can't reach it | The startup log prints both addresses; the app shows "Offline" with retries and an empty state naming the command to run. |
 | Aggregate queries exceed the refresh budget once there are hours of data | Composite index (migration `0005`); the 5 s response cache; a shorter default window; rollup table fallback (Q11). |
-| Exposing the API on a network | Read-only, synthetic data, bound to localhost by default, optional API key (Q15). |
 
 ## Clarification questions
 
@@ -493,10 +501,18 @@ Please answer inline. The **recommended default** is what this plan assumes.
 
 ### Answered
 
-1. **Target platforms for the demo.** *Answered:* packaged iOS and Android
-   builds, which get their data from the backend's REST API. Desktop and
-   web keep working through the same API.
+1. **Target platforms for the demo.** *Answered:* iOS and Android in the
+   simulators on the developer's Mac (no real devices), plus desktop and
+   web, all getting their data from the backend's REST API.
 5. **Refresh rate.** *Answered:* 20 s.
+13. **Selected state.** *Answered:* the state's polygon outline is
+    highlighted. There is no zip-code drill-down on the map.
+14. **One data path.** *Answered:* desktop and web also use the API;
+    `database.py` is removed.
+15. **API access.** *Answered:* no access key; this is a demo app.
+16. **HTTP or HTTPS.** *Answered:* plain HTTP. Everything runs on one Mac:
+    the iOS simulator uses `localhost`, and the Android emulator uses
+    `10.0.2.2`.
 
 ### Open
 
@@ -515,9 +531,8 @@ Please answer inline. The **recommended default** is what this plan assumes.
    flet-map. Show territories at all? *Default: chips; no territories,
    matching the backend.*
 8. **Merchant features.** How far should the UI go with merchants? A top
-   merchants list only, or also map pins and an Aspen Dental highlight or
-   filter? *Default: list, plus an "Aspen Dental only" filter chip; no
-   pins.*
+   merchants list only, or also an Aspen Dental highlight or filter?
+   *Default: list, plus an "Aspen Dental only" filter chip.*
 9. **Committing the geometry asset.** OK to commit the simplified
    `us_states.json` (about 400 KB, derived from public-domain Census data)
    so fresh clones, CI and mobile builds can draw the map? *Default: yes.*
@@ -531,19 +546,3 @@ Please answer inline. The **recommended default** is what this plan assumes.
 12. **Presentation features.** Should there be a full-screen or kiosk mode,
     or an auto-tour that cycles through states for an unattended display?
     *Default: no; pause/resume only.*
-13. **Drill-down without circles.** With circles gone, what should a
-    selected state show? ZCTA polygons on the same blue-to-red scale, or
-    only the state's color and the side panel numbers? *Default: ZCTA
-    polygons, falling back to ZIP3 areas if Phase 0 shows they are too
-    slow.*
-14. **One data path.** Should desktop and web also use the API, or keep
-    reading the database directly (two data paths to maintain and test)?
-    *Default: the API everywhere; `database.py` is removed.*
-15. **API access.** Is an open, read-only API on the local network
-    acceptable for the demo, or do you want the API key on by default?
-    *Default: open, bound to localhost unless `--host 0.0.0.0` is given;
-    the key is optional.*
-16. **HTTP or HTTPS for devices.** Allow plain HTTP on the local network in
-    the iOS and Android build settings, or always serve HTTPS (through a
-    tunnel or a reverse proxy with a certificate)? *Default: plain HTTP on
-    the local network for the demo.*
