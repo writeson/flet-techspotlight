@@ -21,7 +21,8 @@ Update `AGENTS.md`, not this file, when conventions change.
   - Create/upgrade the schema: `cd backend/migrations && uv run alembic upgrade head`
   - Run the backend (FastAPI + generator task): `cd backend/app && uv run python main.py`
     (`--once` inserts a single batch and exits).
-  - Backend tests: `cd backend/tests && uv run pytest`
+  - Backend tests: `cd backend/tests && uv run pytest` (parallel via
+    pytest-xdist; `-n 0` runs serially)
   - UI tests (host mode): `cd frontend/tests && uv run flet test --tests-dir .`
   - Lint/format/type check: `uv run --project backend/tools pre-commit run --all-files`
   - Type check only: `uv run --project backend/tools ty check`

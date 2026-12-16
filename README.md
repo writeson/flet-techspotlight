@@ -23,8 +23,10 @@ a member directory to create its environment:
   `init_zcta_population.py`, `load_state_boundaries.py`,
   `load_zcta_boundaries.py`), the merchant generator (`init_merchants.py`)
   and the `verify_zcta_population.py` checker
-- `backend/tests` — pytest suite for the generator, the merchant generator
-  and the migrations (`cd backend/tests && uv run pytest`)
+- `backend/tests` — pytest suite for the generator, the API, the merchant
+  generator and the migrations. `cd backend/tests && uv run pytest` runs it
+  in parallel with pytest-xdist (one worker per CPU, up to 4); add `-n 0`
+  to run serially, for example with `--pdb`
 - `shared` — the `heatmap-shared` package: database location resolution
   (`HEATMAP_DATA_DB` override), the SQLModel table models, the schema-version
   check, and SpatiaLite extension loading, shared by the backend members. `frontend/app` keeps its own copy of this logic in

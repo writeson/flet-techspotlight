@@ -104,8 +104,11 @@ cd backend/migrations && uv run alembic upgrade head
 cd backend/app && uv run python main.py
 cd backend/app && uv run python main.py --once
 
-# Backend tests (generator, API, merchants, migrations; no census data needed)
+# Backend tests (generator, API, merchants, migrations; no census data needed).
+# Runs in parallel by default (pytest-xdist, up to 4 workers).
 cd backend/tests && uv run pytest
+cd backend/tests && uv run pytest -n 0          # serially, e.g. with --pdb
+cd backend/tests && uv run pytest -n 8          # a fixed number of workers
 
 # Flet integration tests (host mode — see Testing)
 cd frontend/tests && uv run flet test --tests-dir .
@@ -172,6 +175,13 @@ target another file.
   shared `.venv` (from flet) but not in this member's own sync; the tests
   call `asyncio.run` themselves. Data-level checks against the real
   database are `verify_zcta_population.py` (local only).
+- Backend tests run **in parallel** with pytest-xdist: `addopts` in
+  `backend/tests/pyproject.toml` sets `-n auto --maxprocesses 4` (one
+  worker per CPU, at most 4; worker startup outweighs the gain beyond
+  that for a suite this size). Tests must stay independent: build state
+  under `tmp_path` or a fixture, never in shared files, module globals or
+  a fixed port, and don't rely on test order. `-n 0` runs serially, which
+  `--pdb` and `print` debugging need.
 - No test touches the network.
 - `frontend/tests/pyproject.toml` `[project].dependencies` must mirror
   `frontend/app`'s runtime deps: the device-mode test host bundles
@@ -268,6 +278,7 @@ target another file.
   (hatchling), the other six are script/app directories
   (`[tool.uv] package = false`). `heatmap-shared` is a declared dependency
   of every backend member (not the frontend, see Repository Layout).
+- `pytest-xdist` (parallel test runs) is in `backend/tests` only.
 - `alembic` is in `backend/migrations` and `backend/tests` only; `faker` in
   `backend/tools` and `backend/tests` only. The backend app needs neither.
 - `fastapi` and `uvicorn` are in `backend/app` and `backend/tests`; `httpx2`

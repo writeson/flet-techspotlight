@@ -11,6 +11,7 @@ dependencies = [
     "heatmap-shared",
     "httpx2>=2.18.1",  # FastAPI's test client (starlette prefers httpx2)
     "pytest>=9.0",
+    "pytest-xdist>=3.8.0",  # parallel runs: pytest -n auto
     "sqlalchemy[asyncio]>=2.0",
     "sqlmodel>=0.0.24",
     "uvicorn>=0.54.0",
@@ -28,4 +29,10 @@ testpaths = ["."]
 # These tests drive asyncio themselves. pytest-asyncio is in the shared
 # workspace .venv (from flet[test]) but not in this member's own sync, so
 # block it to behave, and stay quiet, the same way in both.
-addopts = ["-p", "no:asyncio"]
+#
+# Tests run in parallel with pytest-xdist: one worker per CPU, capped at 4.
+# Every test builds its own database under tmp_path, so workers share
+# nothing. Each worker costs about half a second to start, which is why more
+# workers make this small suite slower, not faster; raise the cap as it
+# grows. `-n 0` runs serially (for pdb, or to read output in order).
+addopts = ["-p", "no:asyncio", "-n", "auto", "--maxprocesses", "4"]
