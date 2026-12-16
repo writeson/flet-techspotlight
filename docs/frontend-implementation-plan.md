@@ -82,9 +82,12 @@ phones and other networks are out of scope.
 ### Hosting
 
 - The API is a **FastAPI** app served by **uvicorn**, running **in the same
-  asyncio process as the generator**. `backend/app/main.py` starts the
-  generator loop and `uvicorn.Server.serve()` together with
-  `asyncio.gather`, so one command runs the whole backend.
+  asyncio process as the generator**. The app's lifespan (`backend/app/api.py`)
+  starts the generator as a periodic asyncio task and cancels it at
+  shutdown, so one command (`backend/app/main.py`) runs the whole backend,
+  and `uvicorn api:app` or FastAPI's test client behave the same way. It
+  must run with one worker: each worker would start its own generator.
+  *(Implemented, with `/api/v1/health`.)*
 - New flags:
   - `--host` (default `127.0.0.1`) and `--port` (default `8000`). The
     default host is all the simulators need (see
@@ -179,9 +182,9 @@ works because every client runs on the same Mac:
 
 ### Dependencies
 
-- `backend/app` adds `fastapi` and `uvicorn`. `backend/tests` adds `httpx`
-  for FastAPI's test client. Pin each to a release at least two weeks old,
-  then run `uv lock`.
+- `backend/app` adds `fastapi` and `uvicorn`. `backend/tests` adds `httpx2`
+  for FastAPI's test client (Starlette's preferred client). Pin each to a
+  release at least two weeks old, then run `uv lock`.
 - Add an Alembic migration `0005` for the composite index
   `idx_payments_created_at_state ON payments(created_at, state)`, and bump
   `SCHEMA_HEAD`. The per-state aggregate then reads an index range.

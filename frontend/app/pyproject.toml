@@ -2,7 +2,7 @@
 name = "flet-techspotlight-app"
 version = "0.1.0"
 description = "A Flet demonstration project for a Tech Spotlight"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 dependencies = [
     "flet>=1.1.4",
     "aiosqlite>=0.20",

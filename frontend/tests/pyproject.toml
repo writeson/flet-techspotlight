@@ -2,7 +2,7 @@
 name = "flet-techspotlight-ui-tests"
 version = "0.1.0"
 description = "pytest suite for the flet-techspotlight Flet app"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 # The device-mode test host builds its bundled site-packages from
 # [project].dependencies of THIS pyproject (the directory pytest runs from),
 # not from frontend/app's — keep it in sync with the app's runtime deps. Dev groups

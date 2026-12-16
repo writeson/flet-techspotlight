@@ -2,7 +2,7 @@
 name = "heatmap-shared"
 version = "0.1.0"
 description = "Shared database configuration, schema models and SpatiaLite helpers for the flet-techspotlight projects"
-requires-python = ">=3.10"
+requires-python = ">=3.15"
 dependencies = [
     "sqlmodel>=0.0.24",
 ]

@@ -19,8 +19,8 @@ Update `AGENTS.md`, not this file, when conventions change.
     run `uv lock` after changing any member's dependencies).
   - Run the app: `cd frontend/app && uv run flet run` (add `--web` for web).
   - Create/upgrade the schema: `cd backend/migrations && uv run alembic upgrade head`
-  - Run the generator: `cd backend/app && uv run python main.py --once`
-    (omit `--once` to run continuously).
+  - Run the backend (FastAPI + generator task): `cd backend/app && uv run python main.py`
+    (`--once` inserts a single batch and exits).
   - Backend tests: `cd backend/tests && uv run pytest`
   - UI tests (host mode): `cd frontend/tests && uv run flet test --tests-dir .`
   - Lint/format/type check: `uv run --project backend/tools pre-commit run --all-files`

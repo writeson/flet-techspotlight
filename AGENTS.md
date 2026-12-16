@@ -6,11 +6,14 @@ It is hand-maintained — keep it accurate as the codebase changes.
 ## What This Project Is
 
 A **Flet 1.x demonstration app**: a semi-realtime US payments heatmap. Two
-cooperating processes share one SQLite database — there is no server and no
-network API. Alembic migrations (`backend/migrations`) own the schema:
+cooperating processes share one SQLite database. Alembic migrations
+(`backend/migrations`) own the schema:
 
-- `backend/app/main.py` — an asyncio generator that inserts 500–2000
-  `payments` rows every 10 seconds. Each payment belongs to one of 4000
+- `backend/app/` — a FastAPI app served by uvicorn (`main.py`), with the
+  payments generator running inside it as a periodic asyncio task that
+  inserts 500–2000 `payments` rows every 10 seconds. So far the API has
+  only `GET /api/v1/health`; the endpoints the app will use are planned in
+  `docs/frontend-implementation-plan.md`. Each payment belongs to one of 4000
   synthetic medical `merchants` (600 Aspen Dental locations), chosen by
   practice size, zip code density, and a bell curve over 9–5 business hours
   in the merchant's time zone. Amounts are 1000–200000 cents, mostly
@@ -31,9 +34,13 @@ loaded from Census 2020 source files. Schema and generator design:
 This is a **uv workspace** (root `pyproject.toml`) with seven members and a
 single root `uv.lock`:
 
-- `backend/app/` — the payments generator (`main.py`; `--once` for a
-  single batch, `--seed` for repeatable batches, `--retention-hours`).
-  Script directory, not a package (`[tool.uv] package = false`).
+- `backend/app/` — the backend. `main.py` is the command line (`--host`,
+  `--port`, `--api-only`, `--no-api`, `--once` for a single batch, `--seed`
+  for repeatable batches, `--retention-hours`); `api.py` the FastAPI app,
+  whose lifespan starts and cancels the generator task; `generator.py` the
+  batch logic and `PaymentGenerator.run_forever` (the periodic task);
+  `queries.py` the API's read-only SQL; `schemas.py` its Pydantic response
+  models. Script directory, not a package (`[tool.uv] package = false`).
 - `backend/migrations/` — Alembic (`alembic.ini`, `env.py`, `versions/`).
   Revision ids are zero-padded sequence numbers (`0001`…). Script
   directory.
@@ -42,7 +49,7 @@ single root `uv.lock`:
   `load_state_boundaries.py`, `load_zcta_boundaries.py`), the merchant
   generator (`init_merchants.py`), `verify_zcta_population.py` and
   `audit_dependencies.sh` (pip-audit loop).
-- `backend/tests/` — pytest suite for the generator, the merchant
+- `backend/tests/` — pytest suite for the generator, the API, the merchant
   generator, the census loaders' helpers and the migrations. Its
   `pythonpath` adds `../app` and `../tools` (flat modules). Tests build a
   temporary database with the real migrations plus a fixture data set. Also hosts the repo's dev
@@ -92,10 +99,12 @@ cd frontend/app && uv run flet run --web
 # Create or upgrade the schema (first, on any new or older database)
 cd backend/migrations && uv run alembic upgrade head
 
-# Run the generator (single batch, then exit; or continuously until Ctrl-C)
+# Run the backend: FastAPI on http://127.0.0.1:8000 (docs at /docs) with the
+# generator as a periodic task, until Ctrl-C. --once inserts one batch and exits.
+cd backend/app && uv run python main.py
 cd backend/app && uv run python main.py --once
 
-# Backend tests (generator, merchants, migrations; no census data needed)
+# Backend tests (generator, API, merchants, migrations; no census data needed)
 cd backend/tests && uv run pytest
 
 # Flet integration tests (host mode — see Testing)
@@ -142,7 +151,7 @@ for `uv.lock` or `.git`).
 The writer enables WAL once at startup (a persistent database-level
 setting) and `PRAGMA foreign_keys=ON` per connection; readers set
 `busy_timeout=5000`. The app handles a missing database softly ("no heatmap
-data yet — run backend/app/main.py"). The generator and the loaders do not:
+data yet — run backend/app/main.py"). The backend and the loaders do not:
 they exit with instructions unless the database is at `SCHEMA_HEAD`, and
 the generator also needs merchants loaded. Alembic takes `-x db=<path>` to
 target another file.
@@ -193,6 +202,16 @@ target another file.
   view that reads it around the rebuild (see `0004`). `env.py` sets
   `legacy_alter_table=ON` because SpatiaLite's triggers otherwise break
   the rename step.
+- **Python 3.15, except what `flet build` bundles.** `.python-version`
+  pins 3.15 and every backend member, `shared` and the root declare
+  `requires-python = ">=3.15"`. `frontend/app` and `frontend/tests` declare
+  `>=3.14` on purpose: `flet build` picks the Python it bundles into the
+  iOS/Android/web app from that specifier, and flet 1.1.4 can bundle only
+  3.12–3.14, so `>=3.15` fails the build. Local runs and tests still use
+  the workspace's 3.15. Raise them once flet can bundle 3.15.
+- **One uvicorn worker only.** The generator runs inside the FastAPI
+  process, so every extra worker would insert its own batches. The API's
+  engine opens SQLite read-only (`mode=ro`); only the generator writes.
 - **`init_merchants.py --replace` deletes every payment** (they all
   reference a merchant).
 - **`frontend/tests` deps must stay in sync with `frontend/app` runtime
@@ -250,7 +269,9 @@ target another file.
   (`[tool.uv] package = false`). `heatmap-shared` is a declared dependency
   of every backend member (not the frontend, see Repository Layout).
 - `alembic` is in `backend/migrations` and `backend/tests` only; `faker` in
-  `backend/tools` and `backend/tests` only. The generator needs neither.
+  `backend/tools` and `backend/tests` only. The backend app needs neither.
+- `fastapi` and `uvicorn` are in `backend/app` and `backend/tests`; `httpx2`
+  (for FastAPI's test client) in `backend/tests` only.
 - `pip-audit`, `pre-commit`, and `ty` are dev dependencies of
   `backend/tools` — no global installs; everything else runs from the
   workspace environment.
