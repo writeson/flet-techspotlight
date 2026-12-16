@@ -1,0 +1,28 @@
+[project]
+name = "heatmap-backend-tests"
+version = "0.1.0"
+description = "pytest suite for the generator, the merchant loader and the migrations"
+requires-python = ">=3.10"
+dependencies = [
+    "aiosqlite>=0.20",
+    "alembic>=1.20.1",
+    "faker>=40.69.0",
+    "heatmap-shared",
+    "pytest>=9.0",
+    "sqlalchemy[asyncio]>=2.0",
+    "sqlmodel>=0.0.24",
+]
+
+# A test directory, not an installable package.
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+# The generator and the loaders are flat script directories, not packages:
+# put them on the path so tests import their modules directly.
+pythonpath = ["../app", "../tools"]
+testpaths = ["."]
+# These tests drive asyncio themselves. pytest-asyncio is in the shared
+# workspace .venv (from flet[test]) but not in this member's own sync, so
+# block it to behave, and stay quiet, the same way in both.
+addopts = ["-p", "no:asyncio"]

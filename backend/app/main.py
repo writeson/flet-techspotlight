@@ -2,62 +2,96 @@
 
 Implements the backend half of ``docs/database-design.md``: every
 ``POLL_SECONDS`` seconds it inserts a batch of rows into the ``payments``
-table of ``data/heatmap_data.db`` (SQLite in WAL mode), which the Flet app
-in ``frontend/app`` reads for its US payment heatmap.
+table of ``database/heatmap_data.db`` (SQLite in WAL mode), which the Flet
+app in ``frontend/app`` reads for its US payment heatmap.
 
-Each batch follows the design's pattern:
+Each payment belongs to a merchant (``backend/tools/init_merchants.py``)
+and copies its zipcode and state. Each batch follows this pattern:
 
+- **Size** is ``BATCH_MIN``..``BATCH_MAX`` rows, following the time of day:
+  smallest overnight and largest when the US is mid-business-day, with a
+  small random spread.
+- **Merchant** is chosen with weight
+  ``activity_weight * density_factor * zone_activity``: busier practices,
+  denser zip codes and time zones in business hours get more payments.
+  ``zone_activity`` is a Gaussian ("bell curve") over the 9-5 window in the
+  merchant's state's time zone, so the wave of activity follows the clock
+  across the United States.
 - ``created_at`` is a Unix epoch timestamp spread randomly across the
-  just-elapsed 5-second window,
-- ``amount_cents`` is drawn randomly from 100 to 10000,
-- the (state, zip) location is weighted by state population and zip rank,
-  then shaped by a Gaussian ("bell curve") over the 9-5 business-hours
-  window in the state's time zone -- so the wave of activity follows the
-  clock time across the United States.
+  just-elapsed ``WINDOW_SECONDS`` window.
+- ``amount_cents`` runs from 1000 to 200000 and is skewed small: mostly
+  lognormal around 2500 cents, with a small log-uniform tail of large
+  procedures. About 85% of payments, and the mean, fall between 1000 and
+  5000 cents.
 
-The 9-5 bell curve modulates *how many* records each time zone contributes
-(peaking where local time is mid-window) because the spec pins every
-``created_at`` to the current 5-second window. Time zones are dominant-zone
-approximations (some states span two zones) with DST handled by ``zoneinfo``.
+Rows older than ``RETENTION_HOURS`` are deleted every
+``RETENTION_EVERY_BATCHES`` batches, so the table does not grow without
+bound.
+
+The database must be at the latest Alembic migration (``backend/migrations``)
+and have merchants loaded; the generator exits with instructions otherwise.
 
 Usage (from the repo root):
 
     cd backend/app
-    uv sync
-    uv run python main.py --once   # single batch, then exit
-    uv run python main.py          # run until Ctrl-C
+    uv run python main.py --once             # single batch, then exit
+    uv run python main.py                    # run until Ctrl-C
+    uv run python main.py --once --seed 7    # repeatable batch
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import itertools
 import logging
 import math
 import random
 import sqlite3
+import statistics
+import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from heatmap_shared.db import DB_PATH
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlmodel import Field, SQLModel
-from sqlmodel.ext.asyncio.session import AsyncSession
+from heatmap_shared.db import db_path
+from heatmap_shared.models import Payment
+from heatmap_shared.schema import SchemaVersionError, require_schema_head
+from sqlalchemy import event, insert, text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-logger = logging.getLogger("heatmap-tools")
+logger = logging.getLogger("heatmap-generator")
 
-POLL_SECONDS = 5.0
-WINDOW_SECONDS = 5.0  # created_at values spread across this window
-BATCH_SIZE = 25
-AMOUNT_MIN_CENTS = 100
-AMOUNT_MAX_CENTS = 10000
+POLL_SECONDS = 10.0
+WINDOW_SECONDS = 10.0  # created_at values spread across this window
+
+BATCH_MIN = 500
+BATCH_MAX = 2000
+BATCH_SPREAD = 0.10  # random +/- added to the time-of-day activity (0..1)
+
+# Amounts in cents: lognormal body plus a log-uniform tail, redrawn until
+# they fall in [AMOUNT_MIN_CENTS, AMOUNT_MAX_CENTS].
+AMOUNT_MIN_CENTS = 1000
+AMOUNT_MAX_CENTS = 200000
+AMOUNT_MEDIAN_CENTS = 2500
+AMOUNT_SIGMA = 0.6
+AMOUNT_TAIL_SHARE = 0.02
+AMOUNT_TAIL_FLOOR_CENTS = 5000
+
+# density_factor = (density / median density) ** BETA.
+BETA = 0.5
 
 # Bell curve over the 9-5 business-hours window (peak at 1pm local).
 BUSINESS_HOURS_CENTER = 13.0
 BUSINESS_HOURS_SIGMA = 2.5
 # Baseline keeps a trickle of records flowing outside business hours.
 BASE_ACTIVITY = 0.05
+
+RETENTION_HOURS = 24.0
+RETENTION_EVERY_BATCHES = 30  # every 5 minutes at 10 s per batch
+RETENTION_CHUNK = 50_000  # rows per DELETE, to keep write locks short
 
 _ZONES = {
     "ET": ZoneInfo("America/New_York"),
@@ -68,96 +102,81 @@ _ZONES = {
     "HT": ZoneInfo("Pacific/Honolulu"),
 }
 
+# Dominant time zone per state (some states span two zones).
+STATE_ZONES: dict[str, str] = {
+    "AK": "AT", "AL": "CT", "AR": "CT", "AZ": "MT", "CA": "PT", "CO": "MT",
+    "CT": "ET", "DC": "ET", "DE": "ET", "FL": "ET", "GA": "ET", "HI": "HT",
+    "IA": "CT", "ID": "MT", "IL": "CT", "IN": "ET", "KS": "CT", "KY": "ET",
+    "LA": "CT", "MA": "ET", "MD": "ET", "ME": "ET", "MI": "ET", "MN": "CT",
+    "MO": "CT", "MS": "CT", "MT": "MT", "NC": "ET", "ND": "CT", "NE": "CT",
+    "NH": "ET", "NJ": "ET", "NM": "MT", "NV": "PT", "NY": "ET", "OH": "ET",
+    "OK": "CT", "OR": "PT", "PA": "ET", "RI": "ET", "SC": "ET", "SD": "CT",
+    "TN": "CT", "TX": "CT", "UT": "MT", "VA": "ET", "VT": "ET", "WA": "PT",
+    "WI": "CT", "WV": "ET", "WY": "MT",
+}  # fmt: skip
+
 
 @dataclass(frozen=True)
-class StateInfo:
-    """Static per-state data used to weight payment locations.
+class MerchantInfo:
+    """What the generator needs to know about one merchant.
 
-    ``zone`` is the dominant IANA time zone and ``population`` is in
-    millions. ``zips`` lists representative metro zip codes, most populous
-    first.
+    ``base_weight`` is ``activity_weight * density_factor``; the time-of-day
+    factor is applied per batch.
     """
 
-    name: str
-    zone: str
-    population: float
-    zips: tuple[str, ...]
-
-
-STATES: dict[str, StateInfo] = {
-    "AK": StateInfo("Alaska", "AT", 0.7, ("99501", "99801")),
-    "AL": StateInfo("Alabama", "CT", 5.0, ("35203", "36602")),
-    "AR": StateInfo("Arkansas", "CT", 3.0, ("72201", "72203")),
-    "AZ": StateInfo("Arizona", "MT", 7.2, ("85001", "85281")),
-    "CA": StateInfo("California", "PT", 39.0, ("90001", "94105", "92101")),
-    "CO": StateInfo("Colorado", "MT", 5.8, ("80202", "80903")),
-    "CT": StateInfo("Connecticut", "ET", 3.6, ("06103", "06901")),
-    "DC": StateInfo("District of Columbia", "ET", 0.7, ("20001", "20009")),
-    "DE": StateInfo("Delaware", "ET", 1.0, ("19801", "19901")),
-    "FL": StateInfo("Florida", "ET", 21.5, ("33101", "32801", "33602")),
-    "GA": StateInfo("Georgia", "ET", 10.7, ("30303", "31401")),
-    "HI": StateInfo("Hawaii", "HT", 1.5, ("96813", "96720")),
-    "IA": StateInfo("Iowa", "CT", 3.2, ("50309", "52240")),
-    "ID": StateInfo("Idaho", "MT", 1.8, ("83702", "83440")),
-    "IL": StateInfo("Illinois", "CT", 12.8, ("60601", "62704")),
-    "IN": StateInfo("Indiana", "ET", 6.8, ("46204", "47701")),
-    "KS": StateInfo("Kansas", "CT", 2.9, ("67202", "66603")),
-    "KY": StateInfo("Kentucky", "ET", 4.5, ("40202", "40507")),
-    "LA": StateInfo("Louisiana", "CT", 4.7, ("70112", "70802")),
-    "MA": StateInfo("Massachusetts", "ET", 7.0, ("02108", "02116", "01103")),
-    "MD": StateInfo("Maryland", "ET", 6.2, ("21201", "20814")),
-    "ME": StateInfo("Maine", "ET", 1.4, ("04101", "04330")),
-    "MI": StateInfo("Michigan", "ET", 10.1, ("48226", "48901")),
-    "MN": StateInfo("Minnesota", "CT", 5.7, ("55401", "55102")),
-    "MO": StateInfo("Missouri", "CT", 6.2, ("63101", "64106")),
-    "MS": StateInfo("Mississippi", "CT", 2.9, ("39201", "39530")),
-    "MT": StateInfo("Montana", "MT", 1.1, ("59101", "59601")),
-    "NC": StateInfo("North Carolina", "ET", 10.6, ("28202", "27601")),
-    "ND": StateInfo("North Dakota", "CT", 0.8, ("58102", "58501")),
-    "NE": StateInfo("Nebraska", "CT", 2.0, ("68102", "68501")),
-    "NH": StateInfo("New Hampshire", "ET", 1.4, ("03101", "03301")),
-    "NJ": StateInfo("New Jersey", "ET", 9.3, ("07102", "08608")),
-    "NM": StateInfo("New Mexico", "MT", 2.1, ("87102", "87501")),
-    "NV": StateInfo("Nevada", "PT", 3.1, ("89101", "89501")),
-    "NY": StateInfo("New York", "ET", 20.2, ("10001", "14604", "13202")),
-    "OH": StateInfo("Ohio", "ET", 11.8, ("43215", "44114", "45202")),
-    "OK": StateInfo("Oklahoma", "CT", 4.0, ("73102", "74103")),
-    "OR": StateInfo("Oregon", "PT", 4.2, ("97205", "97401")),
-    "PA": StateInfo("Pennsylvania", "ET", 13.0, ("19102", "15222")),
-    "RI": StateInfo("Rhode Island", "ET", 1.1, ("02903", "02906")),
-    "SC": StateInfo("South Carolina", "ET", 5.1, ("29401", "29201")),
-    "SD": StateInfo("South Dakota", "CT", 0.9, ("57104", "57501")),
-    "TN": StateInfo("Tennessee", "CT", 6.9, ("37203", "38103")),
-    "TX": StateInfo("Texas", "CT", 29.1, ("77002", "75201", "78205")),
-    "UT": StateInfo("Utah", "MT", 3.3, ("84101", "84401")),
-    "VA": StateInfo("Virginia", "ET", 8.6, ("23219", "22201")),
-    "VT": StateInfo("Vermont", "ET", 0.6, ("05401", "05601")),
-    "WA": StateInfo("Washington", "PT", 7.7, ("98101", "98402")),
-    "WI": StateInfo("Wisconsin", "CT", 5.9, ("53202", "53703")),
-    "WV": StateInfo("West Virginia", "ET", 1.8, ("25301", "26003")),
-    "WY": StateInfo("Wyoming", "MT", 0.6, ("82001", "83001")),
-}
-
-
-class Payment(SQLModel, table=True):
-    """A single payment event feeding the heatmap."""
-
-    __tablename__ = "payments"
-
-    id: int | None = Field(default=None, primary_key=True)
-    created_at: int  # Unix epoch seconds
-    amount_cents: int  # payments are stored as integer cents
+    id: int
     zipcode: str
-    state: str  # two-character abbreviation
-    state_name: str  # full state name
+    state: str
+    state_name: str
+    zone: str
+    base_weight: float
 
 
 @dataclass(frozen=True)
-class Location:
-    """A weighted (state, zip) sampling candidate."""
+class World:
+    """The merchants and the population per time zone, loaded at startup."""
 
-    state: str
-    zipcode: str
+    merchants: list[MerchantInfo]
+    zone_population: dict[str, int]
+
+
+def load_world(connection: sqlite3.Connection) -> World:
+    """Read merchants with their density, and population per time zone.
+
+    :param connection: Connection to a database at the schema head.
+    :returns: The generator's view of the database.
+    """
+    densities = sorted(
+        row[0]
+        for row in connection.execute("SELECT density_per_sq_mi FROM zcta_density")
+    )
+    median_density = statistics.median(densities) if densities else 1.0
+    merchants = [
+        MerchantInfo(
+            id=merchant_id,
+            zipcode=zipcode,
+            state=state,
+            state_name=state_name,
+            zone=STATE_ZONES.get(state, "ET"),
+            base_weight=activity
+            * ((density or median_density) / median_density) ** BETA,
+        )
+        for merchant_id, zipcode, state, state_name, activity, density in connection.execute(
+            "SELECT m.id, m.zipcode, m.state, m.state_name, m.activity_weight, "
+            "d.density_per_sq_mi "
+            "FROM merchants AS m LEFT JOIN zcta_density AS d ON d.zcta5 = m.zipcode "
+            "ORDER BY m.id"
+        )
+    ]
+    zone_population: dict[str, int] = {}
+    for abbr, population in connection.execute(
+        "SELECT s.state_abbr, SUM(d.population) FROM zcta_density AS d "
+        "JOIN us_states AS s ON s.state_fips = d.state_fips GROUP BY s.state_abbr"
+    ):
+        zone = STATE_ZONES.get(abbr)
+        if zone:
+            zone_population[zone] = zone_population.get(zone, 0) + population
+    return World(merchants, zone_population)
 
 
 def _zone_activity(zone: str, now: datetime) -> float:
@@ -165,9 +184,8 @@ def _zone_activity(zone: str, now: datetime) -> float:
 
     :param zone: Key into ``_ZONES``.
     :param now: The current UTC moment.
-    :returns: Multiplier in ``(BASE_ACTIVITY, BASE_ACTIVITY + 1]`` -- it
-        peaks where local time is mid-window (1pm) and decays toward the
-        9-5 edges.
+    :returns: Multiplier in ``(BASE_ACTIVITY, BASE_ACTIVITY + 1]``. It peaks
+        where local time is mid-window (1pm) and decays toward the 9-5 edges.
     """
     local = now.astimezone(_ZONES[zone])
     hour = local.hour + local.minute / 60
@@ -175,87 +193,170 @@ def _zone_activity(zone: str, now: datetime) -> float:
     return BASE_ACTIVITY + bell
 
 
-def _build_location_weights(now: datetime) -> tuple[list[Location], list[float]]:
-    """Build the weighted (state, zip) sampling pool for one batch.
+def national_activity(zone_population: dict[str, int], now: datetime) -> float:
+    """Population-weighted business-hours activity across the US, 0..1."""
+    total = sum(zone_population.values())
+    if not total:
+        return 0.5
+    return (
+        sum(
+            population * (_zone_activity(zone, now) - BASE_ACTIVITY)
+            for zone, population in zone_population.items()
+        )
+        / total
+    )
 
-    :param now: The current UTC moment (fixes the bell-curve phase).
-    :returns: Parallel lists of candidate locations and their weights.
+
+def batch_size(
+    rng: random.Random, zone_population: dict[str, int], now: datetime
+) -> int:
+    """Pick this batch's size from the time of day, within the batch range."""
+    activity = national_activity(zone_population, now)
+    activity += rng.uniform(-BATCH_SPREAD, BATCH_SPREAD)
+    activity = min(1.0, max(0.0, activity))
+    return round(BATCH_MIN + (BATCH_MAX - BATCH_MIN) * activity)
+
+
+def draw_amount_cents(rng: random.Random) -> int:
+    """Draw one payment amount, in whole cents.
+
+    98% come from a lognormal around ``AMOUNT_MEDIAN_CENTS`` (everyday
+    payments) and 2% from a log-uniform tail between
+    ``AMOUNT_TAIL_FLOOR_CENTS`` and the maximum (large procedures). Values
+    outside ``[AMOUNT_MIN_CENTS, AMOUNT_MAX_CENTS]`` are redrawn.
     """
-    locations: list[Location] = []
-    weights: list[float] = []
-    for abbreviation, info in STATES.items():
-        zone_factor = _zone_activity(info.zone, now)
-        for rank, zipcode in enumerate(info.zips, start=1):
-            locations.append(Location(abbreviation, zipcode))
-            weights.append(info.population * zone_factor / rank)
-    return locations, weights
+    while True:
+        if rng.random() < AMOUNT_TAIL_SHARE:
+            value = math.exp(
+                rng.uniform(
+                    math.log(AMOUNT_TAIL_FLOOR_CENTS), math.log(AMOUNT_MAX_CENTS)
+                )
+            )
+        else:
+            value = rng.lognormvariate(math.log(AMOUNT_MEDIAN_CENTS), AMOUNT_SIGMA)
+        if AMOUNT_MIN_CENTS <= value <= AMOUNT_MAX_CENTS:
+            return int(value)
 
 
 def build_batch(
-    *, size: int = BATCH_SIZE, now: datetime | None = None
-) -> list[Payment]:
-    """Generate one batch of payment records per the design's pattern.
+    world: World,
+    rng: random.Random,
+    *,
+    now: datetime | None = None,
+    size: int | None = None,
+) -> list[dict]:
+    """Generate one batch of payment rows.
 
-    :param size: Number of records to generate.
-    :param now: Base moment for the 5-second window; defaults to now.
-    :returns: The generated (unsaved) ``Payment`` rows.
+    :param world: Merchants and zone populations.
+    :param rng: Random source (seed it for repeatable batches).
+    :param now: Base moment for the window and the time-of-day weights;
+        defaults to now.
+    :param size: Number of rows; defaults to ``batch_size``.
+    :returns: Rows as dicts in ``payments`` column names, without ``id``.
     """
     now = now or datetime.now(timezone.utc)
+    size = batch_size(rng, world.zone_population, now) if size is None else size
     end = int(now.timestamp())
     start = end - int(WINDOW_SECONDS)
-    locations, weights = _build_location_weights(now)
-    chosen = random.choices(locations, weights=weights, k=size)
-    return [
-        Payment(
-            created_at=random.randint(start, end),
-            amount_cents=random.randint(AMOUNT_MIN_CENTS, AMOUNT_MAX_CENTS),
-            zipcode=location.zipcode,
-            state=location.state,
-            state_name=STATES[location.state].name,
+    zone_factor = {zone: _zone_activity(zone, now) for zone in _ZONES}
+    cumulative = list(
+        itertools.accumulate(
+            m.base_weight * zone_factor[m.zone] for m in world.merchants
         )
-        for location in chosen
+    )
+    chosen = rng.choices(world.merchants, cum_weights=cumulative, k=size)
+    return [
+        {
+            "created_at": rng.randint(start, end),
+            "amount_cents": draw_amount_cents(rng),
+            "zipcode": merchant.zipcode,
+            "state": merchant.state,
+            "state_name": merchant.state_name,
+            "merchant_id": merchant.id,
+        }
+        for merchant in chosen
     ]
 
 
-def _ensure_wal() -> None:
-    """Create the database file if needed and switch it to WAL mode.
+def prepare_database(path: Path) -> World:
+    """Check the schema, switch to WAL and load the merchants.
 
     WAL is a persistent database-level setting, so setting it once at
     startup is enough; the SQLAlchemy connections then inherit it.
+
+    :raises SystemExit: With instructions when the database is missing, not
+        at the schema head, or has no merchants.
     """
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH)
+    if not path.exists():
+        sys.exit(
+            f"no database at {path}: create it with `uv run alembic upgrade head` "
+            "in backend/migrations, then load the reference data and merchants"
+        )
+    connection = sqlite3.connect(path)
     try:
+        require_schema_head(connection)
         connection.execute("PRAGMA journal_mode=WAL")
+        world = load_world(connection)
+    except SchemaVersionError as error:
+        sys.exit(str(error))
     finally:
         connection.close()
+    if not world.merchants:
+        sys.exit("merchants is empty: run backend/tools/init_merchants.py first")
+    return world
 
 
-_engine = create_async_engine(
-    f"sqlite+aiosqlite:///{DB_PATH}", connect_args={"timeout": 30}
-)
-_session_factory = async_sessionmaker(
-    _engine, class_=AsyncSession, expire_on_commit=False
-)
+def create_engine_for(path: Path) -> AsyncEngine:
+    """Create the async engine, with foreign keys enforced per connection."""
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{path}", connect_args={"timeout": 30}
+    )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_foreign_keys(dbapi_connection, _record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    return engine
 
 
-async def create_tables() -> None:
-    """Create the ``payments`` table if it does not exist yet."""
-    async with _engine.begin() as connection:
-        await connection.run_sync(SQLModel.metadata.create_all)
+async def insert_payments(engine: AsyncEngine, rows: list[dict]) -> None:
+    """Insert one batch in a single short transaction (one executemany)."""
+    async with engine.begin() as connection:
+        await connection.execute(insert(Payment), rows)
 
 
-async def insert_payments(payments: list[Payment]) -> None:
-    """Persist one batch of payments.
+async def delete_old_payments(engine: AsyncEngine, cutoff: int) -> int:
+    """Delete payments created before ``cutoff``, in chunks.
 
-    :param payments: The rows to insert; committed in a single transaction.
+    Each chunk is its own transaction, so the frontend's reads are never
+    blocked for long.
+
+    :returns: The number of rows deleted.
     """
-    async with _session_factory() as session:
-        session.add_all(payments)
-        await session.commit()
+    deleted = 0
+    while True:
+        async with engine.begin() as connection:
+            result = await connection.execute(
+                text(
+                    "DELETE FROM payments WHERE id IN ("
+                    "SELECT id FROM payments WHERE created_at < :cutoff LIMIT :chunk)"
+                ),
+                {"cutoff": cutoff, "chunk": RETENTION_CHUNK},
+            )
+        deleted += result.rowcount
+        if result.rowcount < RETENTION_CHUNK:
+            return deleted
 
 
-async def run(*, once: bool = False) -> None:
+async def run(
+    *,
+    once: bool = False,
+    seed: int | None = None,
+    retention_hours: float = RETENTION_HOURS,
+    path: Path | None = None,
+) -> None:
     """Drive the poll loop that populates the payments table.
 
     Batches run on a fixed ``POLL_SECONDS`` grid measured on the event
@@ -264,25 +365,46 @@ async def run(*, once: bool = False) -> None:
     rather than firing several batches back to back.
 
     :param once: Insert a single batch and return instead of polling.
+    :param seed: Seed for repeatable batches; random when None.
+    :param retention_hours: Delete payments older than this; 0 keeps all.
+    :param path: Database path; defaults to the shared resolution.
     """
-    _ensure_wal()
-    await create_tables()
+    path = path or db_path()
+    world = prepare_database(path)
+    logger.info("loaded %d merchants", len(world.merchants))
+    rng = random.Random(seed)
+    engine = create_engine_for(path)
     loop = asyncio.get_running_loop()
     next_run = loop.time()
-    while True:
-        batch = build_batch()
-        await insert_payments(batch)
-        total_cents = sum(payment.amount_cents for payment in batch)
-        logger.info("inserted %d payments ($%.2f)", len(batch), total_cents / 100)
-        if once:
-            return
-        next_run += POLL_SECONDS
-        now = loop.time()
-        if next_run <= now:
-            skipped = math.floor((now - next_run) / POLL_SECONDS) + 1
-            logger.warning("batch overran its slot; skipping %d slot(s)", skipped)
-            next_run += skipped * POLL_SECONDS
-        await asyncio.sleep(next_run - now)
+    try:
+        for batch_number in itertools.count(1):
+            batch = build_batch(world, rng)
+            await insert_payments(engine, batch)
+            total_cents = sum(row["amount_cents"] for row in batch)
+            logger.info(
+                "inserted %d payments ($%.2f, average $%.2f)",
+                len(batch),
+                total_cents / 100,
+                total_cents / 100 / len(batch),
+            )
+            if retention_hours > 0 and batch_number % RETENTION_EVERY_BATCHES == 0:
+                cutoff = int(time.time() - retention_hours * 3600)
+                deleted = await delete_old_payments(engine, cutoff)
+                if deleted:
+                    logger.info(
+                        "deleted %d payments older than %gh", deleted, retention_hours
+                    )
+            if once:
+                return
+            next_run += POLL_SECONDS
+            now = loop.time()
+            if next_run <= now:
+                skipped = math.floor((now - next_run) / POLL_SECONDS) + 1
+                logger.warning("batch overran its slot; skipping %d slot(s)", skipped)
+                next_run += skipped * POLL_SECONDS
+            await asyncio.sleep(next_run - now)
+    finally:
+        await engine.dispose()
 
 
 def main() -> None:
@@ -290,12 +412,23 @@ def main() -> None:
     parser.add_argument(
         "--once", action="store_true", help="insert a single batch, then exit"
     )
+    parser.add_argument(
+        "--seed", type=int, default=None, help="seed for repeatable batches"
+    )
+    parser.add_argument(
+        "--retention-hours",
+        type=float,
+        default=RETENTION_HOURS,
+        help=f"delete payments older than this (default {RETENTION_HOURS:g}; 0 keeps all)",
+    )
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
     try:
-        asyncio.run(run(once=args.once))
+        asyncio.run(
+            run(once=args.once, seed=args.seed, retention_hours=args.retention_hours)
+        )
     except KeyboardInterrupt:
         logger.info("stopped")
 

@@ -1,0 +1,15 @@
+[project]
+name = "heatmap-migrations"
+version = "0.1.0"
+description = "Alembic schema migrations for the flet-techspotlight heatmap database"
+requires-python = ">=3.10"
+dependencies = [
+    "alembic>=1.20.1",
+    "heatmap-shared",
+    "sqlmodel>=0.0.24",
+]
+
+# A script directory, not an installable package: run Alembic from here
+# (`uv run alembic upgrade head`).
+[tool.uv]
+package = false

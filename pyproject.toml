@@ -1,12 +1,14 @@
 [project]
 name = "flet-techspotlight"
 version = "0.1.0"
-description = "FletTechspotlight workspace: payments generator, Flet app, tests, and census tools"
+description = "FletTechspotlight workspace: payments generator, migrations, Flet app, tests, and census tools"
 requires-python = ">=3.10"
 
 [tool.uv.workspace]
 members = [
     "backend/app",
+    "backend/migrations",
+    "backend/tests",
     "backend/tools",
     "frontend/app",
     "frontend/tests",
@@ -28,6 +30,8 @@ python = ".venv"
 # ...``), so each script directory is its own import root.
 root = [
     "backend/app",
+    "backend/migrations",
+    "backend/tests",
     "backend/tools",
     "frontend/app",
     "frontend/tests",
@@ -47,9 +51,12 @@ import-not-found = "warn"
 # are not installed in the .venv ty is pointed at.
 allowed-unresolved-imports = [
     "aiosqlite.**",
+    "alembic.**",
+    "faker.**",
     "flet.**",
     "geopandas.**",
     "pandas.**",
+    "pytest.**",
     "requests.**",
     "shapely.**",
     "sqlalchemy.**",

@@ -4,7 +4,7 @@
 
 ## Project layout
 
-A uv workspace with four member projects plus a shared library. The root
+A uv workspace with six member projects plus a shared library. The root
 `uv.lock` pins the whole workspace; run `uv sync --project <member>` inside
 a member directory to create its environment:
 
@@ -16,11 +16,17 @@ a member directory to create its environment:
   database — plain `uv run pytest` defaults to device mode, which needs
   the app window to stay open)
 - `backend/app` — payments heatmap data generator
-- `backend/tools` — census reference-data loaders (`load_state_boundaries.py`,
-  `load_zcta_boundaries.py`) and the `verify_zcta_population.py` checker
+- `backend/migrations` — Alembic migrations that create and upgrade the
+  database schema
+- `backend/tools` — census reference-data loaders (`init_reference_tables.py`,
+  `init_zcta_population.py`, `load_state_boundaries.py`,
+  `load_zcta_boundaries.py`), the merchant generator (`init_merchants.py`)
+  and the `verify_zcta_population.py` checker
+- `backend/tests` — pytest suite for the generator, the merchant generator
+  and the migrations (`cd backend/tests && uv run pytest`)
 - `shared` — the `heatmap-shared` package: database location resolution
-  (`HEATMAP_DATA_DB` override) and SpatiaLite extension loading, shared by
-  the backend members. `frontend/app` keeps its own copy of this logic in
+  (`HEATMAP_DATA_DB` override), the SQLModel table models, the schema-version
+  check, and SpatiaLite extension loading, shared by the backend members. `frontend/app` keeps its own copy of this logic in
   `database.py` because flet's packaging pip-installs `[project].dependencies`
   and cannot resolve workspace path dependencies
 
@@ -53,48 +59,83 @@ For more details on running the app, refer to the [Getting Started Guide](https:
 A background asyncio service populates the SQLite database that will feed
 the Flet app's US payment heatmap (design: `docs/database-design.md`).
 
-- **Database**: `database/heatmap_data.db` (git-ignored, created on first
-  use), SQLite in WAL mode so the two processes can use it concurrently.
-- **Schema**: a `payments` table (SQLModel) with `created_at` Unix epoch
-  timestamps, `amount_cents` integer amounts, and `zipcode` / `state` /
-  `state_name` location columns.
-- **Generator**: `backend/app/main.py` inserts a batch of payments every
-  5 seconds. Amounts range from 100 to 10000 cents; timestamps spread
-  across the just-elapsed 5-second window; locations are weighted by
-  state population and zip rank, shaped by a bell curve over 9-5 local
-  business hours in each state's time zone, so the wave of activity
-  follows the clock across the United States.
+- **Database**: `database/heatmap_data.db` (git-ignored), SQLite in WAL mode
+  so the two processes can use it concurrently.
+- **Schema**: managed by Alembic migrations in `backend/migrations`; the
+  SQLModel models in `shared/src/heatmap_shared/models.py` describe it.
+  `merchants` holds 4000 synthetic medical practices (600 of them Aspen
+  Dental locations, named "Aspen Dental - {city}"), and every `payments` row
+  links to one through `merchant_id`, copying its `zipcode` / `state` /
+  `state_name`.
+- **Generator**: `backend/app/main.py` inserts a batch of 500–2000 payments
+  every 10 seconds, sized by the time of day across the US. Merchants are
+  chosen by practice size, zip code density, and a bell curve over 9-5
+  local business hours, so the wave of activity follows the clock across
+  the United States. Amounts are whole cents from 1000 to 200000, skewed so
+  most payments (and the average) fall between 1000 and 5000. Payments older
+  than 24 hours are deleted (`--retention-hours`, 0 keeps everything).
 - **Flet side**: `frontend/app/database.py` reads the same file; the app shows
   a one-line payment summary until the heatmap UI lands. State-level
   filtering goes through the `v_payments_state` view (payments joined to
   the `zcta_state_mapping` table), and spatial point-in-state queries go
   through the `us_state_boundaries` table.
 
+Set up a database from scratch (or after a reset), in this order:
+
 ```bash
-cd backend/app
-uv sync
+uv sync --all-packages
 
-# Create the database, insert one batch, then exit
-uv run python main.py --once
+# 1. Create the schema (also upgrades an existing database)
+cd backend/migrations && uv run alembic upgrade head
 
+# 2. Load the census reference data and the merchants (see below)
+cd ../tools
+uv run python load_state_boundaries.py
+uv run python load_zcta_boundaries.py
+uv run python init_reference_tables.py
+uv run python init_merchants.py --count 4000 --aspen 600 --seed 42
+
+# 3. Insert one batch, then exit...
+cd ../app && uv run python main.py --once
 # ...or run the generator continuously
 uv run python main.py
 ```
 
-Override the database location for either side with the `HEATMAP_DATA_DB`
-environment variable. Without the database, the app shows
-"no heatmap data yet — run backend/app/main.py".
+The generator and the loaders refuse to run against a database that is not
+at the latest migration, and say what to run. A database created before the
+migrations existed already matches the first one: mark it once with
+`uv run alembic stamp 0001`, then `uv run alembic upgrade head`. That last
+upgrade deletes the old payments, which have no merchant.
+
+**Changing the schema**: edit the models in
+`shared/src/heatmap_shared/models.py`, then in `backend/migrations` run
+`uv sync --all-packages --reinstall-package heatmap-shared` (the shared package installs
+non-editable), `uv run alembic revision --autogenerate --rev-id 0005 -m
+"describe the change"`, review the generated file, and
+`uv run alembic upgrade head`. Update `SCHEMA_HEAD` in
+`shared/src/heatmap_shared/schema.py` to the new revision; `backend/tests`
+fails until the models, the migrations and `SCHEMA_HEAD` agree. Alembic
+manages every table except the SpatiaLite ones (`us_state_boundaries`,
+`zcta_boundaries` and SpatiaLite's metadata), which the boundary loaders
+own.
+
+Override the database location for any process with the `HEATMAP_DATA_DB`
+environment variable (Alembic also takes `-x db=<path>`). Without the
+database, the app shows "no heatmap data yet — run backend/app/main.py".
 
 ## Reference data and SpatiaLite
 
-The database also carries reference tables for state filtering and spatial
-queries (schema details in `docs/database-design.md`):
+The database also carries reference tables for state filtering, merchant
+placement and spatial queries (schema details in `docs/database-design.md`):
 
-- `zcta_population` — 2020 census population per ZCTA, from
-  `database/data_src/dexter_2631286119_extract.csv` plus a backfill from
-  `zcta_population_2020.csv`
+- `zcta_population` — 2020 census population per (state, ZCTA), from
+  `database/data_src/dexter_2631286119_extract.csv`, plus a backfill from
+  `zcta_state_mapping` for the ZCTAs the extract doesn't list
 - `zcta_state_mapping` / `us_states` — ZCTA-to-state mapping and FIPS
   lookup tables used by the `v_payments_state` filter view
+- `zcta_density` — land area (from `tab20_zcta520_county20_natl.txt`) and
+  people per square mile for every populated ZCTA in the 50 states and DC,
+  used to place merchants and weight payments
 - `us_state_boundaries` — state polygons (SpatiaLite MULTIPOLYGON,
   SRID 4269) with a `SpatialIndex` R*Tree, loaded from the Census 2020
   shapefile in `database/data_src/cb_2020_us_state_500k/`
@@ -113,21 +154,23 @@ brew install libspatialite
 The rest of the app (payments summary, state filtering) works without it;
 only the spatial point lookups need the extension.
 
-After a database reset, or to enable state-filtered queries on a fresh
-database, rebuild the reference tables from the source files:
+The loaders, run from `backend/tools` after `alembic upgrade head`:
 
 ```bash
-cd backend/tools
-uv sync
-uv run python init_reference_tables.py   # us_states, zcta_state_mapping, v_payments_state
-uv run python load_state_boundaries.py
-uv run python load_zcta_boundaries.py
+uv run python load_state_boundaries.py   # us_state_boundaries (SpatiaLite)
+uv run python load_zcta_boundaries.py    # zcta_boundaries (SpatiaLite)
+uv run python init_reference_tables.py   # us_states, zcta_state_mapping, zcta_population, zcta_density
+uv run python init_merchants.py          # merchants (--replace to regenerate; deletes all payments)
 
 # Verify the imported data
 uv run python verify_zcta_population.py
 ```
-(all loaders default to `database/heatmap_data.db`; pass `--db` or set
-`HEATMAP_DATA_DB` to target a different database.)
+
+`init_reference_tables.py` fills its tables in one transaction and can be
+rerun at any time; run it after `load_zcta_boundaries.py` so `zcta_density`
+gets ZCTA centroids. `init_zcta_population.py` reloads `zcta_population` on
+its own. All loaders default to `database/heatmap_data.db`; pass `--db` or
+set `HEATMAP_DATA_DB` to target a different database.
 
 ## CI
 
@@ -135,8 +178,9 @@ uv run python verify_zcta_population.py
 
 - **lint** — `pre-commit run --all-files` (file hygiene, `ruff` lint/format,
   `ty` type check)
-- **backend** — syncs `backend/app` and `backend/tools`, byte-compiles the
-  generator sources
+- **backend** — syncs the backend members, byte-compiles their sources, and
+  runs the `backend/tests` suite (which builds its database with the real
+  migrations and a small fixture data set; CI has no census files)
 - **frontend-tests** — runs the Flet integration suite via
   `flet test --tests-dir .` on Ubuntu under `xvfb` (the test host
   auto-downloads the Flutter SDK it needs)

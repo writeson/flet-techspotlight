@@ -1,9 +1,11 @@
 [project]
 name = "heatmap-shared"
 version = "0.1.0"
-description = "Shared database configuration and SpatiaLite helpers for the flet-techspotlight projects"
+description = "Shared database configuration, schema models and SpatiaLite helpers for the flet-techspotlight projects"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "sqlmodel>=0.0.24",
+]
 
 [build-system]
 requires = ["hatchling"]

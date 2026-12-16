@@ -21,7 +21,10 @@ imported population counts:
   census ZCTA totals, not the file's own ``zip_tot_pop`` column, and some
   rows omit it),
 - the summed ZCTA totals and state portions agree with each other and are
-  in the right ballpark for the 2020 US population.
+  in the right ballpark for the 2020 US population,
+- ``zcta_density`` (when the table exists) covers the populated ZCTAs of the
+  50 states and DC, has positive areas and densities, and agrees with
+  ``zcta_state_mapping`` on every ZCTA's population and dominant state.
 
 The Dexter CSV is optional: when it is missing, the CSV round-trip checks
 are skipped (with a warning) and the structural/mapping checks still run.
@@ -389,6 +392,64 @@ def check_population_sanity(db_rows: dict) -> list[Check]:
     return checks
 
 
+def check_density(db_path: Path) -> list[Check]:
+    """Check ``zcta_density`` against ``zcta_state_mapping``.
+
+    :param db_path: Path to the SQLite database.
+    :returns: Checks for coverage, positive values and agreement with the
+        mapping; an empty list when the table doesn't exist.
+    """
+    connection = sqlite3.connect(db_path)
+    try:
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'zcta_density'"
+        ).fetchone()
+        if not exists:
+            return []
+        # Populated ZCTAs whose dominant state is one of the 50 states or DC
+        # (territory FIPS codes start at 60).
+        expected = connection.execute(
+            "SELECT COUNT(*) FROM zcta_state_mapping "
+            "WHERE is_dominant = 1 AND population > 0 AND CAST(state_fips AS INTEGER) < 60"
+        ).fetchone()[0]
+        rows, bad_values = connection.execute(
+            "SELECT COUNT(*), "
+            "SUM(land_area_sq_mi <= 0 OR density_per_sq_mi <= 0 OR population <= 0) "
+            "FROM zcta_density"
+        ).fetchone()
+        disagreeing = connection.execute(
+            "SELECT COUNT(*) FROM zcta_density AS d "
+            "LEFT JOIN zcta_state_mapping AS m "
+            "  ON m.zcta5 = d.zcta5 AND m.is_dominant = 1 "
+            "WHERE m.zcta5 IS NULL OR m.population != d.population "
+            "   OR m.state_fips != d.state_fips "
+            "   OR ABS(d.density_per_sq_mi * d.land_area_sq_mi - d.population) > 0.01"
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    # A few populated ZCTAs have no land area (water-only) and are excluded.
+    return [
+        Check(
+            name="density_covers_populated_zctas",
+            passed=0 <= expected - rows <= 0.01 * expected,
+            detail=f"{rows} zcta_density rows for {expected} populated ZCTAs "
+            f"in the 50 states and DC ({expected - rows} without land area)",
+        ),
+        Check(
+            name="density_values_positive",
+            passed=not bad_values,
+            detail=f"{bad_values or 0} rows with a non-positive area, density "
+            f"or population",
+        ),
+        Check(
+            name="density_matches_mapping",
+            passed=not disagreeing,
+            detail=f"{disagreeing} rows whose population, state or density "
+            f"disagrees with zcta_state_mapping",
+        ),
+    ]
+
+
 def verify(db_path: Path, csv_path: Path) -> list[Check]:
     """Run all integrity checks against the imported table.
 
@@ -426,7 +487,7 @@ def verify(db_path: Path, csv_path: Path) -> list[Check]:
                 f"round-trip checks skipped",
             )
         )
-    return checks + check_population_sanity(db_rows)
+    return checks + check_population_sanity(db_rows) + check_density(db_path)
 
 
 def main() -> None:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Audit the locked dependencies of all four uv projects for known
+# Audit the locked dependencies of the six uv app projects for known
 # vulnerabilities using pip-audit (PyPI JSON API / OSV). Exits non-zero on
 # the first project with a finding, so it can run directly as a pre-commit
 # hook or in CI.
@@ -14,7 +14,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.." # repo root
 
-for project in backend/app backend/tools frontend/app frontend/tests; do
+for project in backend/app backend/migrations backend/tests backend/tools frontend/app frontend/tests; do
     echo "== pip-audit: $project"
     req="$(mktemp)"
     uv export --project "$project" --format requirements-txt \

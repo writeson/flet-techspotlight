@@ -12,7 +12,7 @@ concurrency:
 jobs:
   lint:
     # pre-commit: file hygiene + ruff lint/format + ty type check
-    # across all four uv projects.
+    # across every workspace member.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,9 +27,10 @@ jobs:
         run: uv run --project backend/tools pre-commit run --all-files
 
   backend:
-    # Smoke-check the generator: dependencies resolve and sources compile.
-    # Full data verification needs the git-ignored census files and database,
-    # which CI does not have.
+    # Dependencies resolve, sources compile, and the backend test suite
+    # passes. The tests build their database with the real Alembic migrations
+    # and a tiny fixture data set: full data verification needs the
+    # git-ignored census files and database, which CI does not have.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -41,11 +42,18 @@ jobs:
       - name: Sync backend projects
         run: |
           uv sync --locked --project backend/app
+          uv sync --locked --project backend/migrations
           uv sync --locked --project backend/tools
       - name: Byte-compile backend sources
         run: |
           uv run --project backend/app python -m compileall -q backend/app/main.py
-          uv run --project backend/app python -m compileall -q backend/tools/*.py
+          uv run --project backend/migrations python -m compileall -q backend/migrations
+          uv run --project backend/tools python -m compileall -q backend/tools/*.py
+      - name: Sync backend/tests
+        run: uv sync --locked --project backend/tests
+      - name: Run backend tests
+        working-directory: backend/tests
+        run: uv run --project . pytest
 
   frontend-tests:
     # Host-mode Flet integration tests. The Flutter SDK is provisioned here so

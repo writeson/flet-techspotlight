@@ -1,10 +1,12 @@
 [project]
 name = "heatmap-data-tools"
 version = "0.1.0"
-description = "Census reference-data loaders and verification tools for the flet-techspotlight app"
+description = "Census reference-data and merchant loaders, and verification tools, for the flet-techspotlight app"
 requires-python = ">=3.10"
 dependencies = [
+    "faker>=40.69.0",
     "geopandas>=1.1.4",
+    "heatmap-shared",
     "pandas>=2.3.3",
     "requests>=2.34.2",
 ]
