@@ -1,5 +1,5 @@
 [project]
-name = "flet-techspotlight"
+name = "flet-techspotlight-app"
 version = "0.1.0"
 description = "A Flet demonstration project for a Tech Spotlight"
 requires-python = ">=3.10"
@@ -10,9 +10,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "flet-cli>=1.0.4",
-    "flet-desktop>=1.0.4",
-    "flet-web>=1.0.4",
+    "flet-cli>=1.1.4",
+    "flet-desktop>=1.1.4",
+    "flet-web>=1.1.4",
 ]
 
 # A Flet app directory, not an installable package: `uv sync` installs only

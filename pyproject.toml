@@ -1,0 +1,64 @@
+[project]
+name = "flet-techspotlight"
+version = "0.1.0"
+description = "FletTechspotlight workspace: payments generator, migrations, Flet app, tests, and census tools"
+requires-python = ">=3.10"
+
+[tool.uv.workspace]
+members = [
+    "backend/app",
+    "backend/migrations",
+    "backend/tests",
+    "backend/tools",
+    "frontend/app",
+    "frontend/tests",
+    "shared",
+]
+
+[tool.uv.sources]
+heatmap-shared = { workspace = true, editable = false }
+
+# Astral ty type checker (run by the ty-check pre-commit hook). Checks every
+# workspace member's sources from the repo root.
+[tool.ty.environment]
+python-version = "3.15"
+# Resolve third-party imports from the workspace-root .venv (`uv sync`), not
+# from pre-commit's isolated hook environment, so the code is checked against
+# the real flet/sqlmodel/geopandas/... signatures whenever they are installed.
+python = ".venv"
+# Flat module layout: the apps import sibling modules (``from database import
+# ...``), so each script directory is its own import root.
+root = [
+    "backend/app",
+    "backend/migrations",
+    "backend/tests",
+    "backend/tools",
+    "frontend/app",
+    "frontend/tests",
+    "shared/src",
+]
+
+[tool.ty.src]
+include = ["backend", "frontend", "shared"]
+
+[tool.ty.rules]
+# Demote unresolved-import to a warning: CI's lint job syncs only
+# backend/tools, so other members' third-party packages may be missing there.
+import-not-found = "warn"
+
+[tool.ty.analysis]
+# Suppress unresolved-import noise for known third-party packages when they
+# are not installed in the .venv ty is pointed at.
+allowed-unresolved-imports = [
+    "aiosqlite.**",
+    "alembic.**",
+    "faker.**",
+    "flet.**",
+    "geopandas.**",
+    "pandas.**",
+    "pytest.**",
+    "requests.**",
+    "shapely.**",
+    "sqlalchemy.**",
+    "sqlmodel.**",
+]

@@ -26,17 +26,22 @@ repos:
         args: [--fix]
       - id: ruff-format
 
-  # Type check (no official pre-commit mirror yet; pyrefly is a dev dep of
-  # backend/tools and runs project-wide, scoped by pyrefly.toml).
+  # Type check with Astral's ty, configured by the [tool.ty.*] tables in the
+  # root pyproject.toml. Runs project-wide (not per staged file) because a
+  # change in one module can surface diagnostics in another. ty 1.x exits 1 on
+  # warnings by default; --exit-zero-on-warning keeps the gate on errors only.
+  # Keep the pinned version in step with backend/tools' dev dependency.
   - repo: local
     hooks:
-      - id: pyrefly
-        name: pyrefly (type check)
-        entry: uv run --project backend/tools pyrefly check
-        language: system
-        types: [python]
+      - id: ty-check
+        name: ty check
+        entry: ty check --exit-zero-on-warning
+        language: python
+        additional_dependencies: ['ty==1.2.0']
+        types_or: [python, pyi]
         pass_filenames: false
         always_run: true
+        require_serial: true
 
   # Vulnerability audit of all four uv projects' locked dependencies
   # (backend/tools/audit_dependencies.sh; needs network for PyPI/OSV).

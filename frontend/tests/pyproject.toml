@@ -17,9 +17,9 @@ dependencies = [
 dev = [
     # Integration testing with `uv run pytest`. The `test` extra brings in
     # pytest, pytest-asyncio and the screenshot-comparison dependencies.
-    "flet[test]>=1.0.4",
+    "flet[test]>=1.1.4",
     # The flet pytest plugin uses flet-cli to provision the Flutter test host.
-    "flet-cli>=1.0.4",
+    "flet-cli>=1.1.4",
 ]
 
 # A test directory, not an installable package: `uv sync` installs the

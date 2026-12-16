@@ -20,6 +20,7 @@ queries use ``SpatialIndex`` prefiltering plus ``ST_Contains``.
 
 from __future__ import annotations
 
+import glob
 import os
 import time
 from collections.abc import AsyncGenerator
@@ -28,7 +29,11 @@ from pathlib import Path
 
 import aiosqlite
 
+# This module must stay self-contained: `flet build`/`flet test` packaging
+# pip-installs [project].dependencies into the bundled app, which cannot
+# resolve workspace path dependencies like heatmap-shared.
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SPATIALITE_BREW_GLOB = "/opt/homebrew/lib/mod_spatialite*.dylib"
 
 
 def _db_path() -> Path:
@@ -83,7 +88,12 @@ async def load_payments_summary(state_abbr: str | None = None) -> str:
                 )
                 params = (int(time.time()) - 3600, state_abbr)
             async with db.execute(query, params) as cursor:
-                count, total_cents = await cursor.fetchone()
+                row = await cursor.fetchone()
+                # A COUNT(*) query always yields one row, but the type checker
+                # cannot know that — narrow before unpacking.
+                if row is None:
+                    row = (0, 0)
+                count, total_cents = row
     except aiosqlite.Error:
         return "heatmap data unavailable"
     if not count:
@@ -123,7 +133,7 @@ async def _load_spatialite(db: aiosqlite.Connection) -> bool:
         await db.enable_load_extension(True)
     except (AttributeError, aiosqlite.Error):
         return False
-    for module in ("mod_spatialite", "/opt/homebrew/lib/mod_spatialite.dylib"):
+    for module in ("mod_spatialite", *sorted(glob.glob(_SPATIALITE_BREW_GLOB))):
         try:
             await db.load_extension(module)
             return True

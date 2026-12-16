@@ -1,10 +1,12 @@
 [project]
-name = "heatmap-data-generator"
+name = "heatmap-data-tools"
 version = "0.1.0"
-description = "Payments heatmap data generator for the flet-techspotlight app"
+description = "Census reference-data and merchant loaders, and verification tools, for the flet-techspotlight app"
 requires-python = ">=3.10"
 dependencies = [
+    "faker>=40.69.0",
     "geopandas>=1.1.4",
+    "heatmap-shared",
     "pandas>=2.3.3",
     "requests>=2.34.2",
 ]
@@ -13,7 +15,7 @@ dependencies = [
 dev = [
     "pip-audit>=2.7",
     "pre-commit>=4.0",
-    "pyrefly>=1.5",
+    "ty==1.2.0",
 ]
 
 # A script directory, not an installable package: `uv sync` installs only the
