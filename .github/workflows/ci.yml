@@ -46,7 +46,7 @@ jobs:
           uv sync --locked --project backend/tools
       - name: Byte-compile backend sources
         run: |
-          uv run --project backend/app python -m compileall -q backend/app/main.py
+          uv run --project backend/app python -m compileall -q backend/app/*.py
           uv run --project backend/migrations python -m compileall -q backend/migrations
           uv run --project backend/tools python -m compileall -q backend/tools/*.py
       - name: Sync backend/tests

@@ -2,7 +2,7 @@
 name = "heatmap-migrations"
 version = "0.1.0"
 description = "Alembic schema migrations for the flet-techspotlight heatmap database"
-requires-python = ">=3.10"
+requires-python = ">=3.15"
 dependencies = [
     "alembic>=1.20.1",
     "heatmap-shared",

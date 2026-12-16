@@ -1,16 +1,19 @@
 [project]
 name = "heatmap-backend-tests"
 version = "0.1.0"
-description = "pytest suite for the generator, the merchant loader and the migrations"
-requires-python = ">=3.10"
+description = "pytest suite for the backend app, the merchant loader and the migrations"
+requires-python = ">=3.15"
 dependencies = [
     "aiosqlite>=0.20",
     "alembic>=1.20.1",
+    "fastapi>=0.165.0",
     "faker>=40.69.0",
     "heatmap-shared",
+    "httpx2>=2.18.1",  # FastAPI's test client (starlette prefers httpx2)
     "pytest>=9.0",
     "sqlalchemy[asyncio]>=2.0",
     "sqlmodel>=0.0.24",
+    "uvicorn>=0.54.0",
 ]
 
 # A test directory, not an installable package.

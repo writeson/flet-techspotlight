@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from init_merchants import generate_merchants, insert_merchants, load_states, load_zctas
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 
@@ -76,3 +77,17 @@ def reference_db(migrated_db: Path) -> Path:
     connection.commit()
     connection.close()
     return migrated_db
+
+
+@pytest.fixture
+def merchant_db(reference_db: Path) -> Path:
+    """The reference database plus 200 fixture merchants: ready for the
+    generator and the API."""
+    connection = sqlite3.connect(reference_db)
+    rows = generate_merchants(
+        load_zctas(connection), load_states(connection), count=200, aspen=30, seed=1
+    )
+    insert_merchants(connection, rows, replace=False)
+    connection.commit()
+    connection.close()
+    return reference_db

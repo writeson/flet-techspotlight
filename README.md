@@ -15,7 +15,8 @@ a member directory to create its environment:
   suite in host mode, where the app runs in-process against the real
   database — plain `uv run pytest` defaults to device mode, which needs
   the app window to stay open)
-- `backend/app` — payments heatmap data generator
+- `backend/app` — the backend: a FastAPI app (REST API) that runs the payments
+  heatmap data generator as a periodic task
 - `backend/migrations` — Alembic migrations that create and upgrade the
   database schema
 - `backend/tools` — census reference-data loaders (`init_reference_tables.py`,
@@ -67,8 +68,11 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   Dental locations, named "Aspen Dental - {city}"), and every `payments` row
   links to one through `merchant_id`, copying its `zipcode` / `state` /
   `state_name`.
-- **Generator**: `backend/app/main.py` inserts a batch of 500–2000 payments
-  every 10 seconds, sized by the time of day across the US. Merchants are
+- **Backend**: `backend/app/main.py` serves a FastAPI app with uvicorn
+  (`http://127.0.0.1:8000`, OpenAPI docs at `/docs`, `GET /api/v1/health`).
+  Inside the same process the generator (`generator.py`) runs as a periodic
+  asyncio task, started and stopped by the app's lifespan. It inserts a
+  batch of 500–2000 payments every 10 seconds, sized by the time of day across the US. Merchants are
   chosen by practice size, zip code density, and a bell curve over 9-5
   local business hours, so the wave of activity follows the clock across
   the United States. Amounts are whole cents from 1000 to 200000, skewed so
@@ -79,6 +83,10 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   filtering goes through the `v_payments_state` view (payments joined to
   the `zcta_state_mapping` table), and spatial point-in-state queries go
   through the `us_state_boundaries` table.
+
+The project runs on Python 3.15 (`.python-version`). The Flet app's
+packaged builds bundle Python 3.14, the newest flet 1.1.4 supports, so
+`frontend/app` declares `requires-python = ">=3.14"`.
 
 Set up a database from scratch (or after a reset), in this order:
 
@@ -97,9 +105,14 @@ uv run python init_merchants.py --count 4000 --aspen 600 --seed 42
 
 # 3. Insert one batch, then exit...
 cd ../app && uv run python main.py --once
-# ...or run the generator continuously
-uv run python main.py
+# ...or run the backend: the API plus the generator, until Ctrl-C
+uv run python main.py                  # binds 127.0.0.1:8000 (--host, --port)
+uv run python main.py --api-only       # API without generating
+uv run python main.py --no-api         # generator without the API
 ```
+
+Run the backend with a single uvicorn worker (as `main.py` does): every
+worker would start its own generator.
 
 The generator and the loaders refuse to run against a database that is not
 at the latest migration, and say what to run. A database created before the

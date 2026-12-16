@@ -2,7 +2,7 @@
 name = "flet-techspotlight"
 version = "0.1.0"
 description = "FletTechspotlight workspace: payments generator, migrations, Flet app, tests, and census tools"
-requires-python = ">=3.10"
+requires-python = ">=3.15"
 
 [tool.uv.workspace]
 members = [
@@ -53,12 +53,17 @@ allowed-unresolved-imports = [
     "aiosqlite.**",
     "alembic.**",
     "faker.**",
+    "fastapi.**",
     "flet.**",
     "geopandas.**",
+    "httpx.**",
+    "httpx2.**",
     "pandas.**",
+    "pydantic.**",
     "pytest.**",
     "requests.**",
     "shapely.**",
     "sqlalchemy.**",
     "sqlmodel.**",
+    "uvicorn.**",
 ]
