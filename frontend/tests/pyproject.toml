@@ -9,8 +9,10 @@ requires-python = ">=3.14"
 # are not bundled.
 dependencies = [
     "flet[test]>=1.1.4",
-    "aiosqlite>=0.20",
+    "flet-charts==1.1.4",
     "flet-cli>=1.1.4",
+    "flet-map==1.1.4",
+    "httpx>=0.29.0",
 ]
 
 [dependency-groups]

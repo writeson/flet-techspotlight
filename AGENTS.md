@@ -5,26 +5,29 @@ It is hand-maintained — keep it accurate as the codebase changes.
 
 ## What This Project Is
 
-A **Flet 1.x demonstration app**: a semi-realtime US payments heatmap. Two
-cooperating processes share one SQLite database. Alembic migrations
-(`backend/migrations`) own the schema:
+A **Flet 1.x demonstration app**: a semi-realtime US payments heatmap. The
+backend process owns one SQLite database (schema by Alembic migrations in
+`backend/migrations`) and serves it over HTTP to the Flet app:
 
 - `backend/app/` — a FastAPI app served by uvicorn (`main.py`), with the
   payments generator running inside it as a periodic asyncio task that
-  inserts 500–2000 `payments` rows every 10 seconds. So far the API has
-  only `GET /api/v1/health`; the endpoints the app will use are planned in
-  `docs/frontend-implementation-plan.md`. Each payment belongs to one of 4000
+  inserts 500–2000 `payments` rows every 10 seconds, and a read-only REST
+  API under `/api/v1` (`health`, `states`, `dashboard`, `activity/states`,
+  `kpis`, `timeseries`, `merchants/top`; responses cached 5 s). Each payment belongs to one of 4000
   synthetic medical `merchants` (600 Aspen Dental locations), chosen by
   practice size, zip code density, and a bell curve over 9–5 business hours
   in the merchant's time zone. Amounts are 1000–200000 cents, mostly
   1000–5000. Payments older than 24 h are deleted.
-- `frontend/app/main.py` — the Flet app (counter, state-filter dropdown,
-  payments summary). It reads the same database file; the heatmap UI itself
-  is not built yet.
+- `frontend/app/` — the Flet app: a US map (flet-map) with each state's
+  polygon colored blue (low) to red (high), and a side panel of KPIs and
+  charts (flet-charts). It **never opens the database**: it polls
+  `GET /api/v1/dashboard` every 20 s, at `http://127.0.0.1:8000`
+  (`http://10.0.2.2:8000` in the Android emulator). Design:
+  `docs/frontend-implementation-plan.md`.
 
 The database is **SQLite in WAL mode** at `database/heatmap_data.db`
-(git-ignored, created on first use) so both processes can use it
-concurrently. Reference tables (ZCTA→state mapping, ZCTA population and
+(git-ignored, created on first use), so the API's read-only engine can
+read while the generator writes. Reference tables (ZCTA→state mapping, ZCTA population and
 density, state/ZCTA polygons for SpatiaLite point-in-polygon lookups) are
 loaded from Census 2020 source files. Schema and generator design:
 `docs/database-design.md`.
@@ -40,14 +43,16 @@ single root `uv.lock`:
   whose lifespan starts and cancels the generator task; `generator.py` the
   batch logic and `PaymentGenerator.run_forever` (the periodic task);
   `queries.py` the API's read-only SQL; `schemas.py` its Pydantic response
-  models. Script directory, not a package (`[tool.uv] package = false`).
+  models (the JSON contract the app parses). Script directory, not a package (`[tool.uv] package = false`).
 - `backend/migrations/` — Alembic (`alembic.ini`, `env.py`, `versions/`).
   Revision ids are zero-padded sequence numbers (`0001`…). Script
   directory.
 - `backend/tools/` — census reference-data loaders
   (`init_reference_tables.py`, which also calls `init_zcta_population.py`;
   `load_state_boundaries.py`, `load_zcta_boundaries.py`), the merchant
-  generator (`init_merchants.py`), `verify_zcta_population.py` and
+  generator (`init_merchants.py`), `verify_zcta_population.py`,
+  `export_map_geometry.py` (writes the app's simplified state outlines,
+  `frontend/app/assets/geo/us_states.json`, which is committed) and
   `audit_dependencies.sh` (pip-audit loop).
 - `backend/tests/` — pytest suite for the generator, the API, the merchant
   generator, the census loaders' helpers and the migrations. Its
@@ -55,11 +60,20 @@ single root `uv.lock`:
   temporary database with the real migrations plus a fixture data set. Also hosts the repo's dev
   tooling as its `[dependency-groups].dev`: `pre-commit`, `ty`,
   `pip-audit`.
-- `frontend/app/` — the Flet app (`main.py` UI, `database.py` data access)
-  plus `[tool.flet]` build config in its `pyproject.toml`. Build output
+- `frontend/app/` — the Flet app, flat modules: `main.py` (page, layout,
+  wiring), `heatmap.py` (map, legend, AK/HI/US chips), `panel.py` (filters,
+  KPIs, charts, top merchants), `api_client.py` (httpx → dataclasses),
+  `models.py`, `settings.py` (API address per platform, `HEATMAP_API_URL`
+  override), `geometry.py` (bundled outlines, point-in-polygon, camera
+  fitting), `colors.py` (palette, log-scale buckets), `app_state.py`,
+  `refresh.py` (20 s polling, backoff, pause). `models`, `settings`,
+  `geometry`, `colors`, `app_state` and `refresh` don't import Flet. Plus
+  `[tool.flet]` build config in its `pyproject.toml`. Build output
   lands in `frontend/app/build/` (git-ignored except the release APK,
   tracked via LFS).
-- `frontend/tests/` — pytest suite for the app (`test_main.py`). Its
+- `frontend/tests/` — pytest suite for the app: `test_logic.py` (unit
+  tests, no Flet host), `test_app_ui.py` (UI tests against `stub_api.py`, a
+  local HTTP server serving `fixtures/api/*.json`). Its
   `[tool.flet.app] path` points at `../../frontend/app` and its
   `pythonpath` adds the app dir, so tests import app modules directly
   (flat module layout, not a package).
@@ -67,9 +81,8 @@ single root `uv.lock`:
   `db.py` (database location resolution), `models.py` (SQLModel models for
   every Alembic-managed table), `schema.py` (`SCHEMA_HEAD` and the
   startup revision check) and `spatialite.py` (extension loading helpers). Used by the backend members only: `frontend/app`
-  keeps its own copy of this logic in `database.py`, because flet's
-  packaging pip-installs `[project].dependencies` and cannot resolve
-  workspace path dependencies.
+  must stay self-contained, because flet's packaging pip-installs
+  `[project].dependencies` and cannot resolve workspace path dependencies.
 - `database/` — fully git-ignored: the live `heatmap_data.db` plus
   `data_src/` (census CSVs and shapefiles). CI does not have these, which
   is why CI only byte-compiles the backend instead of running it.
@@ -107,7 +120,7 @@ cd backend/app && uv run python main.py --once
 # Backend tests (generator, API, merchants, migrations; no census data needed)
 cd backend/tests && uv run pytest
 
-# Flet integration tests (host mode — see Testing)
+# Flet tests: unit tests plus UI tests in the Flet test host (see Testing)
 cd frontend/tests && uv run flet test --tests-dir .
 
 # Rebuild the reference data and merchants (after `alembic upgrade head`)
@@ -117,6 +130,12 @@ uv run python load_zcta_boundaries.py
 uv run python init_reference_tables.py
 uv run python init_merchants.py          # --replace regenerates (deletes ALL payments)
 uv run python verify_zcta_population.py
+
+# Regenerate the API contract fixtures after changing a response shape
+cd backend/tests && UPDATE_API_FIXTURES=1 uv run pytest test_api_endpoints.py
+
+# Re-export the app's state outlines (needs database/data_src)
+uv run --project backend/tools python backend/tools/export_map_geometry.py
 
 # Add a migration after changing shared/src/heatmap_shared/models.py
 cd backend/migrations
@@ -159,10 +178,19 @@ target another file.
 ## Testing
 
 - All UI tests live in `frontend/tests/` and run through the flet pytest
-  plugin. Use **host mode**: `uv run flet test --tests-dir .` — the runner
-  provisions the Flutter host and runs the app in-process against the real
-  database. Plain `uv run pytest` defaults to **device mode**, which needs
-  the app window to stay open.
+  plugin: `uv run flet test --tests-dir .`. In flet 1.1.4 the runner
+  provisions the Flutter test host and always uses **device mode**: the app
+  runs inside the host with its own embedded Python, and tests drive it
+  only through the widget tree (`find_by_key`, `find_by_text_containing`,
+  `tap`). The provisioned host can't run host mode (it requires
+  `FLET_TEST_SERVER_URL`), so tests can't reach `page` or app objects.
+  Full-app screenshots work only on Android and iOS.
+- UI tests never need the backend or a database: `conftest.py` starts
+  `stub_api.py` on a free port and sets `HEATMAP_API_URL`, which the app
+  (a child process) inherits. Each UI test starts a fresh app (~40 s).
+- The API's JSON contract: `backend/tests/test_api_endpoints.py` writes real
+  responses (fixed seed, frozen clock) to `frontend/tests/fixtures/api/`
+  and fails when they are stale; the frontend tests parse those files.
 - Bare `async def` tests work (`asyncio_mode = "auto"`). The `flet_app`
   fixture comes from the flet pytest plugin.
 - Backend tests live in `backend/tests/` (plain pytest, `cd backend/tests
@@ -172,7 +200,7 @@ target another file.
   shared `.venv` (from flet) but not in this member's own sync; the tests
   call `asyncio.run` themselves. Data-level checks against the real
   database are `verify_zcta_population.py` (local only).
-- No test touches the network.
+- No test touches the network beyond the local stub server.
 - `frontend/tests/pyproject.toml` `[project].dependencies` must mirror
   `frontend/app`'s runtime deps: the device-mode test host bundles
   site-packages from the *tests* pyproject, not the app's (dev groups are

@@ -1,6 +1,11 @@
 # Frontend Implementation Plan: The Payments Heatmap App
 
-Status: **draft, awaiting answers to the open questions at the end**.
+Status: **implemented** (phases 1–7 and most of 9), with phase 0 checked
+on desktop and in the Flet test host only, and the simulator builds of
+phase 8 still to do. See
+[Implementation notes](#implementation-notes) for what changed from the
+plan and what hasn't been verified yet. Open questions 2–4 and 6–12 were
+implemented with their recommended defaults.
 
 This plan turns `frontend/app` from the starter counter screen into the
 semi-realtime US payments heatmap described in `docs/database-design.md`. It
@@ -60,7 +65,7 @@ phones and other networks are out of scope.
 ┌──────────────────────────────┐                  ┌──────────────────────────────────┐
 │ Flet app (frontend/app)      │   HTTP / JSON    │ backend/app (one asyncio process)│
 │  desktop, web, iOS simulator │ ───────────────▶ │  ├─ payments generator (10 s)    │
-│  → http://localhost:8000     │   every 20 s     │  └─ REST API (FastAPI + uvicorn) │
+│  → http://127.0.0.1:8000     │   every 20 s     │  └─ REST API (FastAPI + uvicorn) │
 │  Android emulator            │ ◀─────────────── │     on 127.0.0.1:8000            │
 │  → http://10.0.2.2:8000      │                  │          │ read-only              │
 │  bundled assets/geo/*.json   │                  │          ▼                        │
@@ -96,7 +101,7 @@ phones and other networks are out of scope.
   - `--no-api` runs the generator alone, as today.
   - `--api-only` serves the API without generating, for example against a
     copy of the database or in tests.
-- At startup the server logs the URLs to use: `http://localhost:8000` for
+- At startup the server logs the URLs to use: `http://127.0.0.1:8000` for
   desktop, web and the iOS simulator, and `http://10.0.2.2:8000` for the
   Android emulator.
 - The API checks the schema revision at startup, like the generator does
@@ -157,8 +162,8 @@ works because every client runs on the same Mac:
 
 | Client | API address | Why it works |
 |---|---|---|
-| Desktop (`flet run`), web (`flet run --web`) | `http://localhost:8000` | Same machine as the backend |
-| iOS simulator | `http://localhost:8000` | The simulator shares the Mac's network, including its localhost |
+| Desktop (`flet run`), web (`flet run --web`) | `http://127.0.0.1:8000` | Same machine as the backend |
+| iOS simulator | `http://127.0.0.1:8000` | The simulator shares the Mac's network, including its localhost |
 | Android emulator | `http://10.0.2.2:8000` | The emulator's built-in alias for the Mac's localhost |
 
 - **Platform HTTP rules.** iOS (App Transport Security) and Android 9+
@@ -185,9 +190,9 @@ works because every client runs on the same Mac:
 - `backend/app` adds `fastapi` and `uvicorn`. `backend/tests` adds `httpx2`
   for FastAPI's test client (Starlette's preferred client). Pin each to a
   release at least two weeks old, then run `uv lock`.
-- Add an Alembic migration `0005` for the composite index
-  `idx_payments_created_at_state ON payments(created_at, state)`, and bump
-  `SCHEMA_HEAD`. The per-state aggregate then reads an index range.
+- Add an Alembic migration `0005` for an index serving the time-window
+  aggregates, and bump `SCHEMA_HEAD`. *(Implemented as a covering index;
+  see [Implementation notes](#implementation-notes).)*
 
 ## Key technology decisions (app)
 
@@ -305,7 +310,8 @@ Every client runs on the same Mac, so the address is fixed per platform and
 there is no settings screen. `settings.py` picks it from `page.platform`:
 
 - Android: `http://10.0.2.2:8000` (the emulator's alias for the Mac).
-- Everything else, including iOS: `http://localhost:8000`.
+- Everything else, including iOS: `http://127.0.0.1:8000` (not
+  `localhost`; see [Implementation notes](#implementation-notes)).
 - The `HEATMAP_API_URL` environment variable overrides it on desktop and
   web, for tests and for a backend on another port.
 
@@ -488,6 +494,73 @@ Each phase ends in a runnable app and its own commit.
    screenshots and instructions for running the backend and the two
    simulators, and updates to `AGENTS.md` (new modules,
    dependencies, the asset tool, the API) and `docs/database-design.md`.
+
+## Implementation notes
+
+What was built differs from the plan above in these ways, each for a
+reason found while building it:
+
+- **Covering index instead of `(created_at, state)`.** Measured on a copy
+  of the database with an hour of generator data (about 405 000 payments),
+  `(created_at, state)` was no faster than the existing `created_at` index
+  for the per-state aggregate (0.18 s → 0.20 s), because SQLite still read
+  every row for `amount_cents`. Migration `0005` instead adds
+  `idx_payments_window ON payments(created_at, state, amount_cents,
+  merchant_id)`, which answers the aggregates from the index alone (0.10 s
+  nationally, 0.08 s → 0.01 s for one state), and drops the now-redundant
+  `idx_payments_created_at`.
+- **`127.0.0.1`, not `localhost`.** On the development Mac, Docker Desktop
+  listens on port 8000 over IPv6, and `localhost` resolves to `::1` first,
+  so requests to `http://localhost:8000` reached Docker (404) instead of
+  the backend, which binds IPv4 `127.0.0.1`. The app and the startup log
+  use `http://127.0.0.1:8000`; the iOS Simulator shares the Mac's network,
+  so the same address works there.
+- **`window` validation.** `Literal[300, 900, 3600]` rejects every query
+  string value (Pydantic won't coerce `"900"` to an int literal), so
+  `window` is an `int` checked against the allowed values. Errors are still
+  422s with FastAPI's error body, and OpenAPI lists the allowed values.
+- **"Generator stopped"** is judged from `/dashboard`'s
+  `latest_payment_at` (more than 60 s before `as_of`), so a refresh stays a
+  single request; `/health` isn't polled.
+- **Layout.** A `ResponsiveRow` can't give the map a bounded height in
+  both layouts, so `main.py` switches between a side-by-side row (width
+  ≥ 900 px, or landscape ≥ 600 px) and a scrolling column (map at half the
+  screen height) on `page.on_resize`.
+- **Selected outline** is a second `PolygonLayer` drawn above the state
+  layer, so neighboring borders never cover it.
+- **Hover tooltips** are a card overlaid on the map (state name, count,
+  volume), updated only when the pointer crosses into another state.
+- **Camera.** flet-map can't fit bounds after it starts, so `geometry.py`
+  computes a Web Mercator center and zoom for a bounding box and the map's
+  measured size (`on_size_change`), and the app calls `move_to`.
+- **Geometry asset.** 51 shapes (50 states and DC), 142 polygons, about
+  18 000 points, 315 KB. Islands under 0.01 square degrees are dropped, as
+  are the Aleutians west of 180°, which would otherwise stretch Alaska's
+  box around the globe. Holes are dropped (none matter at this scale).
+- **Pause** also holds filter changes: while paused nothing is requested,
+  and resuming refreshes at once with the current filters.
+- **UI tests run in device mode.** In flet 1.1.4, `flet test` always runs
+  the app inside the provisioned Flutter host, and that host can't run host
+  mode, so tests drive the app only through the widget tree. They check
+  the visible numbers, status text, legend units and the stub server's
+  request log. They can't inspect polygon colors or the outline, and
+  full-app screenshots work only on Android and iOS, so the map's look is
+  checked by hand.
+- **`[tool.flet]`.** The product name is "US Payments Heatmap". The org
+  (`com.mycompany`) and therefore the bundle ID are unchanged until Q10 is
+  settled.
+
+**Verified:** backend tests (66, including every endpoint against direct
+SQL, 422s, the cache, read-only access, CORS and the contract fixtures);
+frontend unit tests (31) and UI tests (6) in the macOS Flet test host
+(flet-map and flet-charts render there); and `flet run` on macOS against
+the real backend (its `/dashboard` requests succeed as states are picked;
+no screen capture was taken).
+
+**Not verified yet:** `flet run --web`; the iOS Simulator and Android
+emulator builds (phase 8), including whether either blocks plain HTTP
+from Python; a visual check of the map on each platform; and CI's Linux
+`xvfb` run with the new extensions.
 
 ## Risks
 

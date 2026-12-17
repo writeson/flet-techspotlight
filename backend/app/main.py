@@ -9,7 +9,7 @@ Usage (from the repo root):
 
     cd backend/app
     uv run python main.py                    # API + generator until Ctrl-C
-    uv run python main.py --host 0.0.0.0     # reachable from phones on the LAN
+    uv run python main.py --cors-origin http://localhost:8550  # web build
     uv run python main.py --api-only         # API without generating
     uv run python main.py --no-api           # generator only, no API
     uv run python main.py --once             # single batch, then exit
@@ -63,6 +63,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--port", type=int, default=8000, help="port to bind (default 8000)"
     )
     parser.add_argument(
+        "--cors-origin",
+        action="append",
+        default=[],
+        metavar="ORIGIN",
+        help="browser origin allowed to call the API (repeatable; only a static web build needs it)",
+    )
+    parser.add_argument(
         "--seed", type=int, default=None, help="seed for repeatable batches"
     )
     parser.add_argument(
@@ -107,6 +114,14 @@ def main(argv: list[str] | None = None) -> None:
         generate=not args.api_only,
         seed=args.seed,
         retention_hours=args.retention_hours,
+        cors_origins=args.cors_origin or None,
+    )
+    logger.info("API docs: http://127.0.0.1:%d/docs", args.port)
+    logger.info(
+        "App base URL: http://127.0.0.1:%d (desktop, web, iOS Simulator); "
+        "http://10.0.2.2:%d (Android emulator)",
+        args.port,
+        args.port,
     )
     # One worker only: each worker would run its own generator. log_config
     # None sends uvicorn's logs through the root logger configured above.

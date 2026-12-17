@@ -1,0 +1,24 @@
+# Keep the build context to source and lockfiles. The database (hundreds of
+# MB) is mounted at run time, never copied into an image.
+.git/
+.github/
+.idea/
+.vscode/
+.flet/
+.agents/
+.claude/
+.venv/
+**/.venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.DS_Store
+**/.DS_Store
+build/
+database/
+docs/
+frontend/app/build/
+frontend/tests/build/
+.env

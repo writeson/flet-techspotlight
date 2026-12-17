@@ -13,7 +13,7 @@ import sqlite3
 
 #: The newest migration in ``backend/migrations/versions``. Update it with
 #: every new migration; ``backend/tests`` fails when it falls out of step.
-SCHEMA_HEAD = "0004"
+SCHEMA_HEAD = "0005"
 
 UPGRADE_HINT = "run `uv run alembic upgrade head` in backend/migrations"
 

@@ -5,13 +5,20 @@ description = "A Flet demonstration project for a Tech Spotlight"
 requires-python = ">=3.14"
 dependencies = [
     "flet>=1.1.4",
-    "aiosqlite>=0.20",
+    "flet-charts==1.1.4",
+    "flet-map==1.1.4",
+    "httpx>=0.29.0",
 ]
 
 [dependency-groups]
 dev = [
     "flet-cli>=1.1.4",
     "flet-desktop>=1.1.4",
+    "flet-web>=1.1.4",
+]
+# Only what serving the app as a web page needs: the Docker image installs
+# this group instead of dev, which would also pull the desktop client.
+web = [
     "flet-web>=1.1.4",
 ]
 
@@ -22,7 +29,7 @@ package = false
 
 [tool.flet]
 org = "com.mycompany"
-product = "flet-techspotlight"
+product = "US Payments Heatmap"
 company = "Flet"
 copyright = "Copyright (C) 2023-2026 by Flet"
 

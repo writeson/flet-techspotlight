@@ -1,0 +1,40 @@
+# Runs the payments heatmap: the backend (REST API + payments generator) and
+# the Flet app served as a web page.
+#
+#   docker compose up --build
+#
+# Then open http://127.0.0.1:8550 for the app and http://127.0.0.1:8000/docs
+# for the API. The backend's port is published on 127.0.0.1:8000, where the
+# desktop app and the iOS Simulator already look for it (the Android emulator
+# reaches it as 10.0.2.2:8000), so those clients work against this stack too.
+#
+# The database is not in the image: ./database (built on the host, see
+# README.md) is mounted into the backend container. Don't run the host
+# backend (backend/app/main.py) while this stack is up; both would generate
+# payments into the same file.
+
+services:
+  backend:
+    build:
+      context: .
+      target: backend
+    image: heatmap-backend
+    volumes:
+      - ./database:/data
+    ports:
+      - "127.0.0.1:${HEATMAP_API_PORT:-8000}:8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      target: frontend
+    image: heatmap-frontend
+    environment:
+      HEATMAP_API_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:${HEATMAP_WEB_PORT:-8550}:8550"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

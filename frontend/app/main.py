@@ -1,59 +1,309 @@
+"""US Payments Heatmap: live payment activity per state, from the backend API.
+
+The app never opens the database. It polls ``GET /api/v1/dashboard`` every
+20 s (``refresh.py``) and redraws the map (``heatmap.py``) and the side
+panel (``panel.py``). Start the backend first:
+
+    cd backend/app && uv run python main.py
+
+then ``cd frontend/app && uv run flet run`` (add ``--web`` for a browser).
+"""
+
+from __future__ import annotations
+
+import asyncio
+
 import flet as ft
 
-from database import load_payments_summary, load_state_abbreviations
+from api_client import ApiClient, ApiError
+from app_state import AppState, now, status_text
+from geometry import load_states
+from heatmap import HeatmapView
+from models import Metric
+from panel import Panel
+from refresh import Refresher
+from settings import api_base_url
+
+TITLE = "US Payments Heatmap"
+SEED_COLOR = ft.Colors.INDIGO
+#: Wider than this (or a landscape phone) puts the panel beside the map.
+WIDE_LAYOUT = 900
+PANEL_WIDTH = 380
+TOP_MERCHANTS = 10
 
 
-async def main(page: ft.Page):
-    counter = ft.Text("0", size=50, data=0)
-
-    def increment_click(e: ft.Event[ft.FloatingActionButton]):
-        counter.data += 1
-        counter.value = str(counter.data)
-
-    payments = ft.Text("loading payment data…", size=14, italic=True)
-
-    async def refresh_payments(_e) -> None:
-        abbr = None if state_filter.value in (None, "", "all") else state_filter.value
-        payments.value = "loading payment data…"
-        page.update()
-        payments.value = await load_payments_summary(abbr)
-        page.update()
-
-    state_filter = ft.Dropdown(
-        key="state_filter",
-        label="State filter",
-        width=220,
-        value="all",
-        options=[ft.DropdownOption(key="all", text="All states")],
-        on_select=refresh_payments,
-    )
-
-    page.floating_action_button = ft.FloatingActionButton(
-        icon=ft.Icons.ADD, key="increment", on_click=increment_click
-    )
-    page.add(
-        ft.SafeArea(
-            expand=True,
-            content=ft.Container(
-                content=ft.Column(
-                    [
-                        counter,
-                        state_filter,
-                        payments,
-                    ],
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=24,
-                ),
-                alignment=ft.Alignment.CENTER,
-            ),
+class HeatmapApp:
+    def __init__(self, page: ft.Page) -> None:
+        self.page = page
+        platform = page.platform.value if page.platform else None
+        self.base_url = api_base_url(platform)
+        self.client = ApiClient(self.base_url)
+        self.state = AppState(dark=page.theme_mode == ft.ThemeMode.DARK)
+        shapes = load_states()
+        self.map = HeatmapView(shapes, on_select=self.select, dark=self.state.dark)
+        self.panel = Panel(
+            shapes,
+            on_state=self.select,
+            on_metric=self.set_metric,
+            on_window=self.set_window,
+            on_aspen=self.set_aspen,
+            window=self.state.window,
         )
-    )
-    state_filter.options.extend(
-        ft.DropdownOption(key=abbr, text=abbr)
-        for abbr in await load_state_abbreviations()
-    )
-    payments.value = await load_payments_summary(state_filter.value or None)
+        self.refresher = Refresher(self.refresh)
+        self.status = ft.Text(status_text(self.state), key="status", size=12)
+        self.status_dot = ft.Icon(ft.Icons.CIRCLE, size=10, color=ft.Colors.GREY)
+        self.pause_button = ft.IconButton(
+            icon=ft.Icons.PAUSE,
+            key="pause",
+            tooltip="Pause live updates",
+            on_click=self.toggle_pause,
+        )
+        self.theme_button = ft.IconButton(
+            icon=ft.Icons.DARK_MODE,
+            key="theme",
+            tooltip="Dark mode",
+            on_click=self.toggle_theme,
+        )
+        self.banner = ft.Container(
+            key="banner",
+            visible=False,
+            padding=12,
+            border_radius=8,
+            bgcolor=ft.Colors.ERROR_CONTAINER,
+            content=ft.Text(color=ft.Colors.ON_ERROR_CONTAINER),
+        )
+        self.wide: bool | None = None
+        self.map_box = ft.Container(content=self.map.control, expand=True)
+        self.panel_box = ft.Container(
+            content=self.panel.control,
+            padding=ft.Padding.only(left=16, right=16, bottom=16),
+        )
+
+    # --- page ------------------------------------------------------------
+
+    def build(self) -> None:
+        page = self.page
+        page.title = TITLE
+        page.padding = 0
+        page.theme = ft.Theme(color_scheme_seed=SEED_COLOR)
+        page.dark_theme = ft.Theme(color_scheme_seed=SEED_COLOR)
+        page.appbar = ft.AppBar(
+            title=ft.Column(
+                [
+                    ft.Text(TITLE, theme_style=ft.TextThemeStyle.TITLE_LARGE),
+                    ft.Row([self.status_dot, self.status], spacing=6),
+                ],
+                spacing=0,
+            ),
+            toolbar_height=64,
+            actions=[self.pause_button, self.theme_button, ft.Container(width=8)],
+        )
+        page.on_resize = self._resized
+        self._update_theme_button()
+        self.layout()
+
+    def layout(self) -> None:
+        width = self.page.width or 1280
+        height = self.page.height or 800
+        wide = width >= WIDE_LAYOUT or (width > height and width >= 600)
+        if wide != self.wide:
+            self.wide = wide
+            self.page.controls.clear()
+            if wide:
+                self.map_box.height = None
+                self.map_box.expand = True
+                self.panel_box.width = PANEL_WIDTH
+                self.page.add(
+                    ft.SafeArea(
+                        expand=True,
+                        content=ft.Row(
+                            [
+                                self.map_box,
+                                ft.Column(
+                                    [self.banner, self.panel_box],
+                                    width=PANEL_WIDTH,
+                                    scroll=ft.ScrollMode.AUTO,
+                                ),
+                            ],
+                            expand=True,
+                            spacing=0,
+                            vertical_alignment=ft.CrossAxisAlignment.START,
+                        ),
+                    )
+                )
+            else:
+                self.map_box.expand = False
+                self.panel_box.width = None
+                self.page.add(
+                    ft.SafeArea(
+                        expand=True,
+                        content=ft.Column(
+                            [self.banner, self.map_box, self.panel_box],
+                            expand=True,
+                            scroll=ft.ScrollMode.AUTO,
+                        ),
+                    )
+                )
+        if not wide:
+            self.map_box.height = max(320, height * 0.5)
+
+    def _resized(self, _e: ft.PageResizeEvent) -> None:
+        self.layout()
+        self.page.update()
+
+    # --- data ------------------------------------------------------------
+
+    async def refresh(self) -> bool:
+        """Fetch the dashboard for the current filters and redraw."""
+        request = (
+            self.state.window,
+            self.state.selected,
+            self.state.metric,
+            self.state.brand,
+        )
+        try:
+            board = await self.client.dashboard(
+                window=request[0],
+                state=request[1],
+                metric=request[2],
+                top=TOP_MERCHANTS,
+                brand=request[3],
+            )
+        except ApiError as error:
+            self.state.online = False
+            self.state.error = str(error)
+            self.show_status()
+            self.page.update()
+            return False
+        current = (
+            self.state.window,
+            self.state.selected,
+            self.state.metric,
+            self.state.brand,
+        )
+        if request != current:
+            return True  # the filters changed mid-request; a new refresh is queued
+        self.state.dashboard = board
+        self.state.online = True
+        self.state.error = None
+        self.state.last_success = now()
+        self.redraw()
+        self.page.update()
+        return True
+
+    def redraw(self) -> None:
+        board = self.state.dashboard
+        if board is not None:
+            self.map.set_data(board.activity_by_state(), self.state.metric)
+            self.panel.show(
+                board,
+                metric=self.state.metric,
+                selected=self.state.selected,
+                scale=self.map.scale,
+                brand=self.state.brand,
+            )
+        self.show_status()
+
+    def show_status(self) -> None:
+        state = self.state
+        self.status.value = status_text(state)
+        if not state.online:
+            self.status_dot.color = ft.Colors.RED
+        elif state.paused or state.generator_stopped():
+            self.status_dot.color = ft.Colors.AMBER
+        elif state.last_success is not None:
+            self.status_dot.color = ft.Colors.GREEN
+        text = self.banner.content
+        assert isinstance(text, ft.Text)
+        if not state.online and state.dashboard is None:
+            text.value = (
+                f"Can't reach the payments API at {self.base_url}. Start the "
+                "backend: cd backend/app && uv run python main.py"
+            )
+            self.banner.visible = True
+        elif state.dashboard is not None and not state.dashboard.states:
+            text.value = (
+                "No payments in this window yet. Is the generator running? "
+                "(cd backend/app && uv run python main.py)"
+            )
+            self.banner.visible = True
+        else:
+            self.banner.visible = False
+
+    # --- user actions ----------------------------------------------------
+
+    def select(self, abbr: str | None) -> None:
+        if abbr == self.state.selected:
+            return
+        self.state.selected = abbr
+        self.map.set_selected(abbr)
+        self.panel.set_selected(abbr)
+        self.page.update()
+        self.page.run_task(self.map.fit_selection)
+        self.refresher.wake()
+
+    def set_metric(self, metric: Metric) -> None:
+        self.state.metric = metric
+        self.panel.set_metric(metric)
+        self.redraw()  # recolor from the data on hand at once
+        self.page.update()
+        self.refresher.wake()
+
+    def set_window(self, window: int) -> None:
+        self.state.window = window
+        self.refresher.wake()
+
+    def set_aspen(self, on: bool) -> None:
+        self.state.aspen_only = on
+        self.refresher.wake()
+
+    def toggle_pause(self, _e: ft.Event[ft.IconButton]) -> None:
+        self.state.paused = not self.state.paused
+        if self.state.paused:
+            self.refresher.pause()
+        else:
+            self.refresher.resume()
+        self.pause_button.icon = (
+            ft.Icons.PLAY_ARROW if self.state.paused else ft.Icons.PAUSE
+        )
+        self.pause_button.tooltip = (
+            "Resume live updates" if self.state.paused else "Pause live updates"
+        )
+        self.show_status()
+        self.page.update()
+
+    def toggle_theme(self, _e: ft.Event[ft.IconButton]) -> None:
+        self.state.dark = not self.state.dark
+        self.page.theme_mode = (
+            ft.ThemeMode.DARK if self.state.dark else ft.ThemeMode.LIGHT
+        )
+        self.map.set_dark(self.state.dark)
+        self._update_theme_button()
+        self.redraw()
+        self.page.update()
+
+    def _update_theme_button(self) -> None:
+        self.theme_button.icon = (
+            ft.Icons.LIGHT_MODE if self.state.dark else ft.Icons.DARK_MODE
+        )
+        self.theme_button.tooltip = "Light mode" if self.state.dark else "Dark mode"
+
+
+async def main(page: ft.Page) -> None:
+    if page.theme_mode not in (ft.ThemeMode.LIGHT, ft.ThemeMode.DARK):
+        page.theme_mode = ft.ThemeMode.LIGHT
+    app = HeatmapApp(page)
+    app.build()
+    page.data = app  # lets the UI tests reach the app
     page.update()
+    task = page.run_task(app.refresher.run)
+
+    async def closed(_e: ft.Event) -> None:
+        task.cancel()
+        await app.client.aclose()
+
+    page.on_close = closed
+    await asyncio.sleep(0)
 
 
 if __name__ == "__main__":

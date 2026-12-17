@@ -41,3 +41,106 @@ class Health(BaseModel):
         "'generator stopped' when it falls behind"
     )
     generator: GeneratorHealth
+
+
+# --- Dashboard data ---------------------------------------------------------
+
+
+class StateInfo(BaseModel):
+    fips: str
+    abbr: str
+    name: str
+
+
+class States(BaseModel):
+    """``GET /api/v1/states``: the 50 states and DC."""
+
+    as_of: float
+    states: list[StateInfo]
+
+
+class StateActivity(BaseModel):
+    state: str = Field(description="Two-letter abbreviation")
+    count: int
+    sum_cents: int
+
+
+class Activity(BaseModel):
+    """``GET /api/v1/activity/states``."""
+
+    as_of: float
+    window: int
+    states: list[StateActivity] = Field(
+        description="Every state with payments in the window, busiest first; "
+        "states without payments are omitted"
+    )
+
+
+class Kpis(BaseModel):
+    count: int
+    sum_cents: int
+    per_second: float
+
+
+class KpisResponse(Kpis):
+    """``GET /api/v1/kpis``."""
+
+    as_of: float
+    window: int
+    state: str | None
+
+
+class MinutePoint(BaseModel):
+    minute: int = Field(description="Epoch seconds at the start of the minute")
+    count: int
+    sum_cents: int
+
+
+class Timeseries(BaseModel):
+    """``GET /api/v1/timeseries``: one point per minute, oldest first."""
+
+    as_of: float
+    minutes: int
+    state: str | None
+    points: list[MinutePoint]
+
+
+class TopMerchant(BaseModel):
+    id: int
+    name: str
+    brand: str | None
+    specialty: str
+    city: str
+    state: str
+    count: int
+    sum_cents: int
+
+
+class TopMerchants(BaseModel):
+    """``GET /api/v1/merchants/top``."""
+
+    as_of: float
+    window: int
+    state: str | None
+    brand: str | None
+    merchants: list[TopMerchant]
+
+
+class Dashboard(BaseModel):
+    """``GET /api/v1/dashboard``: everything one app refresh needs."""
+
+    as_of: float
+    window: int
+    state: str | None = Field(description="The selected state, or null for the US")
+    metric: Literal["count", "volume"]
+    latest_payment_at: int | None
+    states: list[StateActivity] = Field(
+        description="Every state with payments in the window, busiest first, "
+        "regardless of the selected state (the map colors all of them)"
+    )
+    kpis: Kpis = Field(description="Totals for the selected state, or the US")
+    timeseries: list[MinutePoint] = Field(
+        description="The last 60 minutes, per minute, for the selected state "
+        "or the US"
+    )
+    top_merchants: list[TopMerchant]

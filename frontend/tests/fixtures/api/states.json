@@ -1,0 +1,20 @@
+{
+  "as_of": 1800000000.0,
+  "states": [
+    {
+      "abbr": "CA",
+      "fips": "06",
+      "name": "California"
+    },
+    {
+      "abbr": "NY",
+      "fips": "36",
+      "name": "New York"
+    },
+    {
+      "abbr": "WY",
+      "fips": "56",
+      "name": "Wyoming"
+    }
+  ]
+}

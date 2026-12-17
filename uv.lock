@@ -342,6 +342,18 @@ test = [
 ]
 
 [[package]]
+name = "flet-charts"
+version = "1.1.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "flet" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/89/12/955ea999c7cd034642b97bb985c90f7c20d69025313d91cdaed0cf44eb08/flet_charts-1.1.4.tar.gz", hash = "sha256:62aa813c965235cfcc011b5a80c31bdaf2ada358cecb489bff06003e9a968d4f", size = 58122, upload-time = "2026-11-26T20:43:07.357Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b0/21/e9426a108646f2181666f9d5c93f549cae96708e9ba5661a4d20232b3810/flet_charts-1.1.4-py3-none-any.whl", hash = "sha256:0545158eea866101a378eab7d3fdd752d0abe5b30714d8195166d626c9e28e09", size = 77806, upload-time = "2026-11-26T20:43:06.563Z" },
+]
+
+[[package]]
 name = "flet-cli"
 version = "1.1.4"
 source = { registry = "https://pypi.org/simple" }
@@ -375,6 +387,18 @@ wheels = [
 ]
 
 [[package]]
+name = "flet-map"
+version = "1.1.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "flet" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/27/fe/b521160e86f0bdc3775b8608d7f84e10e56f355182803debfbfc4a4f215d/flet_map-1.1.4.tar.gz", hash = "sha256:a86f6b488e358ec3a785781bd26de297698a22e82a508b1ff347a1449702ab34", size = 36847, upload-time = "2026-11-26T20:43:23.055Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/95/9b/7c73072d1f1bb86674f9bd704302a171d24856b74c4d72ac97cb17aeabcd/flet_map-1.1.4-py3-none-any.whl", hash = "sha256:7650811ccf31f259afb22f2b641390b07ad97c67e408a4b1e9b679d7af6c527c", size = 47172, upload-time = "2026-11-26T20:43:22.221Z" },
+]
+
+[[package]]
 name = "flet-platform-assets"
 version = "1.1.4"
 source = { registry = "https://pypi.org/simple" }
@@ -397,8 +421,10 @@ name = "flet-techspotlight-app"
 version = "0.1.0"
 source = { virtual = "frontend/app" }
 dependencies = [
-    { name = "aiosqlite" },
     { name = "flet" },
+    { name = "flet-charts" },
+    { name = "flet-map" },
+    { name = "httpx" },
 ]
 
 [package.dev-dependencies]
@@ -407,11 +433,16 @@ dev = [
     { name = "flet-desktop" },
     { name = "flet-web" },
 ]
+web = [
+    { name = "flet-web" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "aiosqlite", specifier = ">=0.20" },
     { name = "flet", specifier = ">=1.1.4" },
+    { name = "flet-charts", specifier = "==1.1.4" },
+    { name = "flet-map", specifier = "==1.1.4" },
+    { name = "httpx", specifier = ">=0.29.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -420,15 +451,18 @@ dev = [
     { name = "flet-desktop", specifier = ">=1.1.4" },
     { name = "flet-web", specifier = ">=1.1.4" },
 ]
+web = [{ name = "flet-web", specifier = ">=1.1.4" }]
 
 [[package]]
 name = "flet-techspotlight-ui-tests"
 version = "0.1.0"
 source = { virtual = "frontend/tests" }
 dependencies = [
-    { name = "aiosqlite" },
     { name = "flet", extra = ["test"] },
+    { name = "flet-charts" },
     { name = "flet-cli" },
+    { name = "flet-map" },
+    { name = "httpx" },
 ]
 
 [package.dev-dependencies]
@@ -439,9 +473,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiosqlite", specifier = ">=0.20" },
     { name = "flet", extras = ["test"], specifier = ">=1.1.4" },
+    { name = "flet-charts", specifier = "==1.1.4" },
     { name = "flet-cli", specifier = ">=1.1.4" },
+    { name = "flet-map", specifier = "==1.1.4" },
+    { name = "httpx", specifier = ">=0.29.0" },
 ]
 
 [package.metadata.requires-dev]

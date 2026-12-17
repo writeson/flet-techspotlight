@@ -1,0 +1,433 @@
+{
+  "as_of": 1800000000.0,
+  "kpis": {
+    "count": 284,
+    "per_second": 0.31555555555555553,
+    "sum_cents": 1181632
+  },
+  "latest_payment_at": 1800000000,
+  "metric": "count",
+  "state": "CA",
+  "states": [
+    {
+      "count": 796,
+      "state": "NY",
+      "sum_cents": 3371234
+    },
+    {
+      "count": 284,
+      "state": "CA",
+      "sum_cents": 1181632
+    },
+    {
+      "count": 1,
+      "state": "WY",
+      "sum_cents": 2627
+    }
+  ],
+  "timeseries": [
+    {
+      "count": 18,
+      "minute": 1799996460,
+      "sum_cents": 76962
+    },
+    {
+      "count": 17,
+      "minute": 1799996520,
+      "sum_cents": 56711
+    },
+    {
+      "count": 20,
+      "minute": 1799996580,
+      "sum_cents": 145967
+    },
+    {
+      "count": 19,
+      "minute": 1799996640,
+      "sum_cents": 52983
+    },
+    {
+      "count": 25,
+      "minute": 1799996700,
+      "sum_cents": 81665
+    },
+    {
+      "count": 26,
+      "minute": 1799996760,
+      "sum_cents": 104598
+    },
+    {
+      "count": 21,
+      "minute": 1799996820,
+      "sum_cents": 96499
+    },
+    {
+      "count": 21,
+      "minute": 1799996880,
+      "sum_cents": 78579
+    },
+    {
+      "count": 15,
+      "minute": 1799996940,
+      "sum_cents": 45338
+    },
+    {
+      "count": 15,
+      "minute": 1799997000,
+      "sum_cents": 59352
+    },
+    {
+      "count": 17,
+      "minute": 1799997060,
+      "sum_cents": 245599
+    },
+    {
+      "count": 27,
+      "minute": 1799997120,
+      "sum_cents": 200814
+    },
+    {
+      "count": 27,
+      "minute": 1799997180,
+      "sum_cents": 74607
+    },
+    {
+      "count": 25,
+      "minute": 1799997240,
+      "sum_cents": 94443
+    },
+    {
+      "count": 18,
+      "minute": 1799997300,
+      "sum_cents": 56793
+    },
+    {
+      "count": 18,
+      "minute": 1799997360,
+      "sum_cents": 65632
+    },
+    {
+      "count": 17,
+      "minute": 1799997420,
+      "sum_cents": 63478
+    },
+    {
+      "count": 14,
+      "minute": 1799997480,
+      "sum_cents": 34493
+    },
+    {
+      "count": 27,
+      "minute": 1799997540,
+      "sum_cents": 77641
+    },
+    {
+      "count": 23,
+      "minute": 1799997600,
+      "sum_cents": 61168
+    },
+    {
+      "count": 23,
+      "minute": 1799997660,
+      "sum_cents": 90976
+    },
+    {
+      "count": 19,
+      "minute": 1799997720,
+      "sum_cents": 60247
+    },
+    {
+      "count": 15,
+      "minute": 1799997780,
+      "sum_cents": 53604
+    },
+    {
+      "count": 17,
+      "minute": 1799997840,
+      "sum_cents": 44714
+    },
+    {
+      "count": 24,
+      "minute": 1799997900,
+      "sum_cents": 95239
+    },
+    {
+      "count": 18,
+      "minute": 1799997960,
+      "sum_cents": 44985
+    },
+    {
+      "count": 14,
+      "minute": 1799998020,
+      "sum_cents": 44196
+    },
+    {
+      "count": 19,
+      "minute": 1799998080,
+      "sum_cents": 65423
+    },
+    {
+      "count": 17,
+      "minute": 1799998140,
+      "sum_cents": 51934
+    },
+    {
+      "count": 19,
+      "minute": 1799998200,
+      "sum_cents": 67839
+    },
+    {
+      "count": 18,
+      "minute": 1799998260,
+      "sum_cents": 57049
+    },
+    {
+      "count": 18,
+      "minute": 1799998320,
+      "sum_cents": 53170
+    },
+    {
+      "count": 14,
+      "minute": 1799998380,
+      "sum_cents": 41499
+    },
+    {
+      "count": 19,
+      "minute": 1799998440,
+      "sum_cents": 243969
+    },
+    {
+      "count": 16,
+      "minute": 1799998500,
+      "sum_cents": 48812
+    },
+    {
+      "count": 15,
+      "minute": 1799998560,
+      "sum_cents": 65485
+    },
+    {
+      "count": 19,
+      "minute": 1799998620,
+      "sum_cents": 70936
+    },
+    {
+      "count": 18,
+      "minute": 1799998680,
+      "sum_cents": 56003
+    },
+    {
+      "count": 16,
+      "minute": 1799998740,
+      "sum_cents": 53636
+    },
+    {
+      "count": 25,
+      "minute": 1799998800,
+      "sum_cents": 161376
+    },
+    {
+      "count": 15,
+      "minute": 1799998860,
+      "sum_cents": 45939
+    },
+    {
+      "count": 17,
+      "minute": 1799998920,
+      "sum_cents": 44295
+    },
+    {
+      "count": 20,
+      "minute": 1799998980,
+      "sum_cents": 67740
+    },
+    {
+      "count": 18,
+      "minute": 1799999040,
+      "sum_cents": 49101
+    },
+    {
+      "count": 23,
+      "minute": 1799999100,
+      "sum_cents": 64570
+    },
+    {
+      "count": 20,
+      "minute": 1799999160,
+      "sum_cents": 68127
+    },
+    {
+      "count": 25,
+      "minute": 1799999220,
+      "sum_cents": 77012
+    },
+    {
+      "count": 12,
+      "minute": 1799999280,
+      "sum_cents": 123168
+    },
+    {
+      "count": 16,
+      "minute": 1799999340,
+      "sum_cents": 108051
+    },
+    {
+      "count": 12,
+      "minute": 1799999400,
+      "sum_cents": 113612
+    },
+    {
+      "count": 20,
+      "minute": 1799999460,
+      "sum_cents": 67587
+    },
+    {
+      "count": 24,
+      "minute": 1799999520,
+      "sum_cents": 67605
+    },
+    {
+      "count": 23,
+      "minute": 1799999580,
+      "sum_cents": 85045
+    },
+    {
+      "count": 24,
+      "minute": 1799999640,
+      "sum_cents": 100682
+    },
+    {
+      "count": 27,
+      "minute": 1799999700,
+      "sum_cents": 60897
+    },
+    {
+      "count": 20,
+      "minute": 1799999760,
+      "sum_cents": 56683
+    },
+    {
+      "count": 10,
+      "minute": 1799999820,
+      "sum_cents": 103925
+    },
+    {
+      "count": 15,
+      "minute": 1799999880,
+      "sum_cents": 46812
+    },
+    {
+      "count": 13,
+      "minute": 1799999940,
+      "sum_cents": 37856
+    },
+    {
+      "count": 0,
+      "minute": 1800000000,
+      "sum_cents": 0
+    }
+  ],
+  "top_merchants": [
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 15,
+      "id": 176,
+      "name": "Summit Urgent Care",
+      "specialty": "urgent care",
+      "state": "CA",
+      "sum_cents": 37480
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 13,
+      "id": 119,
+      "name": "Bright Urgent Care",
+      "specialty": "urgent care",
+      "state": "CA",
+      "sum_cents": 43758
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 12,
+      "id": 91,
+      "name": "Vaughn & Valdez Orthodontics",
+      "specialty": "orthodontics",
+      "state": "CA",
+      "sum_cents": 34140
+    },
+    {
+      "brand": "Aspen Dental",
+      "city": "San Francisco",
+      "count": 10,
+      "id": 2,
+      "name": "Aspen Dental - San Francisco 94110",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 103479
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 9,
+      "id": 65,
+      "name": "Family Urgent Care",
+      "specialty": "urgent care",
+      "state": "CA",
+      "sum_cents": 29213
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 9,
+      "id": 95,
+      "name": "Summit Pediatrics",
+      "specialty": "pediatrics",
+      "state": "CA",
+      "sum_cents": 29359
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 9,
+      "id": 105,
+      "name": "San Francisco Sports & Spine Therapy",
+      "specialty": "physical therapy",
+      "state": "CA",
+      "sum_cents": 33730
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 9,
+      "id": 128,
+      "name": "San Francisco Dental Care",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 24030
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 9,
+      "id": 198,
+      "name": "San Francisco Family Medicine",
+      "specialty": "family medicine",
+      "state": "CA",
+      "sum_cents": 34133
+    },
+    {
+      "brand": null,
+      "city": "Los Angeles",
+      "count": 8,
+      "id": 99,
+      "name": "Gardner Dermatology",
+      "specialty": "dermatology",
+      "state": "CA",
+      "sum_cents": 20416
+    }
+  ],
+  "window": 900
+}

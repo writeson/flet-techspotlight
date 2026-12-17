@@ -11,10 +11,9 @@ a member directory to create its environment:
 - `frontend/app` — the Flet app; `flet run` and `flet build` are executed here
   (build output lands in `frontend/app/build/`)
 - `frontend/tests` — pytest suite for the app (`cd frontend/tests && uv run flet test
-  --tests-dir .`; the runner provisions the Flutter host and executes the
-  suite in host mode, where the app runs in-process against the real
-  database — plain `uv run pytest` defaults to device mode, which needs
-  the app window to stay open)
+  --tests-dir .`): unit tests, plus UI tests that run the app in the
+  provisioned Flutter test host against a stub API serving
+  `fixtures/api/*.json`, so no backend or database is needed
 - `backend/app` — the backend: a FastAPI app (REST API) that runs the payments
   heatmap data generator as a periodic task
 - `backend/migrations` — Alembic migrations that create and upgrade the
@@ -23,13 +22,14 @@ a member directory to create its environment:
   `init_zcta_population.py`, `load_state_boundaries.py`,
   `load_zcta_boundaries.py`), the merchant generator (`init_merchants.py`)
   and the `verify_zcta_population.py` checker
-- `backend/tests` — pytest suite for the generator, the merchant generator
-  and the migrations (`cd backend/tests && uv run pytest`)
+- `backend/tests` — pytest suite for the generator, the API, the merchant
+  generator and the migrations (`cd backend/tests && uv run pytest`)
 - `shared` — the `heatmap-shared` package: database location resolution
   (`HEATMAP_DATA_DB` override), the SQLModel table models, the schema-version
-  check, and SpatiaLite extension loading, shared by the backend members. `frontend/app` keeps its own copy of this logic in
-  `database.py` because flet's packaging pip-installs `[project].dependencies`
-  and cannot resolve workspace path dependencies
+  check, and SpatiaLite extension loading, shared by the backend members.
+  `frontend/app` doesn't use it (it never opens the database), and must
+  stay self-contained because flet's packaging pip-installs
+  `[project].dependencies` and cannot resolve workspace path dependencies
 
 The pytest run renders a Flutter test host into `frontend/tests/build/`
 (git-ignored). It needs the same macOS deployment-target patch as
@@ -38,6 +38,31 @@ The pytest run renders a Flutter test host into `frontend/tests/build/`
 the host.
 
 ## Run the app
+
+The app gets all its data from the backend's REST API, so start the
+backend first (see [Heatmap data](#heatmap-data) to create the database):
+
+```bash
+cd backend/app && uv run python main.py     # API on http://127.0.0.1:8000 + generator
+```
+
+| Client | API address |
+|---|---|
+| Desktop, web, iOS Simulator | `http://127.0.0.1:8000` |
+| Android emulator | `http://10.0.2.2:8000` (the emulator's alias for the Mac) |
+
+The app picks the address from the platform; `HEATMAP_API_URL` overrides
+it (for example a backend on another port). It uses `127.0.0.1` rather
+than `localhost` because `localhost` resolves to IPv6 `::1` first, where
+another server on port 8000 (Docker Desktop, for example) may answer.
+Without the backend, the app shows "Offline" and keeps retrying.
+
+What you see: each state's polygon colored blue (fewest payments) to red
+(most), on a log scale, refreshed every 20 s. Pick a state in the dropdown
+or tap it on the map to outline it and filter the side panel (KPIs,
+per-minute chart, top states, top merchants). Switch between payment count
+and dollar volume, and 5 min / 15 min / 1 h windows. AK / HI / US move the
+camera; the header has pause and light/dark mode.
 
 ### uv
 
@@ -54,6 +79,26 @@ cd frontend/app && uv run flet run --web
 ```
 
 For more details on running the app, refer to the [Getting Started Guide](https://flet.dev/docs/).
+
+### Docker
+
+`docker-compose.yml` runs the backend and the app (served as a web page)
+in two containers, built from the `backend` and `frontend` targets of the
+root `Dockerfile`:
+
+```bash
+docker compose up --build      # app: http://127.0.0.1:8550  API docs: http://127.0.0.1:8000/docs
+docker compose down
+```
+
+- The database isn't in the images. `./database` is mounted into the
+  backend container, so build it on the host first (see
+  [Heatmap data](#heatmap-data)). The backend runs `alembic upgrade head`
+  on it at startup.
+- The API is published on `127.0.0.1:8000`, so the desktop app and the
+  simulators work against the containerized backend too. Stop the host
+  backend first; both would write to the same database.
+- `HEATMAP_API_PORT` and `HEATMAP_WEB_PORT` change the published ports.
 
 ## Heatmap data
 
@@ -78,11 +123,12 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   the United States. Amounts are whole cents from 1000 to 200000, skewed so
   most payments (and the average) fall between 1000 and 5000. Payments older
   than 24 hours are deleted (`--retention-hours`, 0 keeps everything).
-- **Flet side**: `frontend/app/database.py` reads the same file; the app shows
-  a one-line payment summary until the heatmap UI lands. State-level
-  filtering goes through the `v_payments_state` view (payments joined to
-  the `zcta_state_mapping` table), and spatial point-in-state queries go
-  through the `us_state_boundaries` table.
+- **API side**: the backend also serves a read-only REST API
+  (`/api/v1/...`, OpenAPI docs at `http://127.0.0.1:8000/docs`) from the
+  same file, through a `mode=ro` SQLite connection. The Flet app reads
+  only the API; its state outlines ship with it
+  (`frontend/app/assets/geo/us_states.json`, from
+  `backend/tools/export_map_geometry.py`).
 
 The project runs on Python 3.15 (`.python-version`). The Flet app's
 packaged builds bundle Python 3.14, the newest flet 1.1.4 supports, so
