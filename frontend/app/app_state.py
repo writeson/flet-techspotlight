@@ -17,6 +17,7 @@ GENERATOR_STALE_SECONDS = 60
 class AppState:
     selected: str | None = None
     metric: Metric = "count"
+    per_capita: bool = False
     window: int = DEFAULT_WINDOW
     aspen_only: bool = False
     paused: bool = False

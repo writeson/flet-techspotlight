@@ -27,8 +27,11 @@ There are two parts to the system:
 
 ``merchants`` holds the synthetic medical practices that receive payments,
 generated once by ``backend/tools/init_merchants.py`` with
-[Faker](https://pypi.org/project/Faker/) (4000 by default, repeatable for a
-given ``--seed``):
+[Faker](https://pypi.org/project/Faker/) (40,000 by default, repeatable for a
+given ``--seed``). One independent practice goes in every populated ZCTA
+(about 33,500) so every zip code can have payments; ZCTAs without a city
+name borrow the nearest one in their state. ``--no-every-zcta`` restores
+purely weighted placement.
 
 1. Columns: ``id``, ``name`` (unique), ``brand`` (``"Aspen Dental"`` for chain
    locations, NULL for independents), ``specialty`` (dental, pediatrics,

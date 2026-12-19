@@ -53,14 +53,15 @@ async def database_summary(engine: AsyncEngine) -> DatabaseSummary:
 
 # --- Aggregates for the dashboard ------------------------------------------
 #
-# Every query below filters payments by ``created_at >= since`` and is
-# answered from the covering index ``idx_payments_window`` (migration 0005).
+# Payments are read once per request as totals per merchant
+# (``window_totals``), from the covering index ``idx_payments_window``
+# (migration 0005). States, zip codes, KPIs and top merchants are then
+# summed in Python from those totals and the merchant directory: with
+# tens of thousands of merchants that is much cheaper than joining every
+# payment to its merchant in SQL.
 
 #: The time windows the API accepts, in seconds (5 min, 15 min, 1 h).
 WINDOWS: tuple[int, ...] = (300, 900, 3600)
-
-#: Ordering for top lists: by payment count or by dollar volume.
-METRIC_COLUMNS = {"count": "count", "volume": "sum_cents"}
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,14 @@ class StateRow:
 
 @dataclass(frozen=True)
 class ActivityRow:
+    state: str
+    count: int
+    sum_cents: int
+
+
+@dataclass(frozen=True)
+class ZipActivityRow:
+    zipcode: str
     state: str
     count: int
     sum_cents: int
@@ -115,39 +124,42 @@ async def list_states(engine: AsyncEngine) -> list[StateRow]:
         return [StateRow(*row) for row in result]
 
 
-async def state_activity(engine: AsyncEngine, since: int) -> list[ActivityRow]:
-    """Payment count and volume per state since ``since``, busiest first."""
+@dataclass(frozen=True)
+class Populations:
+    """2020 census residents, from ``zcta_density`` (populated ZCTAs).
+
+    A state's population is the sum over the ZCTAs assigned to it, within
+    0.1% of the official 2020 count.
+    """
+
+    by_state: dict[str, int]
+    by_zip: dict[str, int]
+
+    @property
+    def total(self) -> int:
+        return sum(self.by_state.values())
+
+
+async def populations(engine: AsyncEngine) -> Populations:
+    """Residents per state (50 states and DC) and per zip code."""
     async with engine.connect() as connection:
-        result = await connection.execute(
+        states = await connection.execute(
             text(
-                "SELECT state, COUNT(*) AS count, SUM(amount_cents) AS sum_cents "
-                "FROM payments WHERE created_at >= :since "
-                "GROUP BY state ORDER BY count DESC, state"
-            ),
-            {"since": since},
+                "SELECT s.state_abbr, SUM(d.population) FROM zcta_density AS d "
+                "JOIN us_states AS s ON s.state_fips = d.state_fips "
+                "WHERE CAST(s.state_fips AS INTEGER) < 60 GROUP BY s.state_abbr"
+            )
         )
-        return [ActivityRow(*row) for row in result]
+        by_state = {abbr: int(total or 0) for abbr, total in states}
+        zips = await connection.execute(
+            text("SELECT zcta5, population FROM zcta_density")
+        )
+        by_zip = {zcta: int(population or 0) for zcta, population in zips}
+    return Populations(by_state, by_zip)
 
 
 def _state_filter(state: str | None) -> str:
     return " AND state = :state" if state else ""
-
-
-async def kpis(
-    engine: AsyncEngine, since: int, window: int, state: str | None
-) -> KpiRow:
-    """Totals since ``since``, for one state or the whole country."""
-    async with engine.connect() as connection:
-        row = (
-            await connection.execute(
-                text(
-                    "SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM payments "
-                    "WHERE created_at >= :since" + _state_filter(state)
-                ),
-                {"since": since, "state": state},
-            )
-        ).one()
-    return KpiRow(count=row[0], sum_cents=row[1], per_second=row[0] / window)
 
 
 async def timeseries(
@@ -176,34 +188,120 @@ async def timeseries(
     ]
 
 
-async def top_merchants(
-    engine: AsyncEngine,
-    since: int,
-    *,
-    state: str | None,
-    n: int,
-    brand: str | None = None,
-    metric: str = "count",
-) -> list[MerchantRow]:
-    """The ``n`` merchants with the most payments (or volume) since ``since``."""
-    order = METRIC_COLUMNS[metric]
-    conditions = "p.created_at >= :since"
-    if state:
-        conditions += " AND p.state = :state"
-    if brand:
-        conditions += " AND m.brand = :brand"
+@dataclass(frozen=True)
+class MerchantRef:
+    """What the aggregates need to know about a merchant (reference data)."""
+
+    id: int
+    name: str
+    brand: str | None
+    specialty: str
+    city: str
+    state: str
+    zipcode: str
+
+
+async def merchant_directory(engine: AsyncEngine) -> dict[int, MerchantRef]:
+    """Every merchant, by id."""
     async with engine.connect() as connection:
         result = await connection.execute(
             text(
-                "SELECT m.id, m.name, m.brand, m.specialty, m.city, m.state, "
-                "COUNT(*) AS count, SUM(p.amount_cents) AS sum_cents "
-                "FROM payments AS p JOIN merchants AS m ON m.id = p.merchant_id "
-                f"WHERE {conditions} "
-                f"GROUP BY p.merchant_id ORDER BY {order} DESC, m.id LIMIT :n"
-            ),
-            {"since": since, "state": state, "brand": brand, "n": n},
+                "SELECT id, name, brand, specialty, city, state, zipcode "
+                "FROM merchants"
+            )
         )
-        return [MerchantRow(*row) for row in result]
+        return {row[0]: MerchantRef(*row) for row in result}
+
+
+@dataclass(frozen=True)
+class WindowTotals:
+    """Payment count and volume per merchant in one time window."""
+
+    window: int
+    #: merchant id → (count, sum_cents)
+    by_merchant: dict[int, tuple[int, int]]
+    directory: dict[int, MerchantRef]
+
+    def _rows(self, state: str | None = None):
+        for merchant_id, (count, cents) in self.by_merchant.items():
+            merchant = self.directory[merchant_id]
+            if state is None or merchant.state == state:
+                yield merchant, count, cents
+
+    def states(self) -> list[ActivityRow]:
+        """Per state, busiest first."""
+        totals: dict[str, list[int]] = {}
+        for merchant, count, cents in self._rows():
+            entry = totals.setdefault(merchant.state, [0, 0])
+            entry[0] += count
+            entry[1] += cents
+        rows = [ActivityRow(state, c, s) for state, (c, s) in totals.items()]
+        return sorted(rows, key=lambda r: (-r.count, r.state))
+
+    def zips(self) -> list[ZipActivityRow]:
+        """Per zip code, busiest first."""
+        totals: dict[str, list] = {}
+        for merchant, count, cents in self._rows():
+            entry = totals.setdefault(merchant.zipcode, [merchant.state, 0, 0])
+            entry[1] += count
+            entry[2] += cents
+        rows = [ZipActivityRow(zipcode, *entry) for zipcode, entry in totals.items()]
+        return sorted(rows, key=lambda r: (-r.count, r.zipcode))
+
+    def kpis(self, state: str | None) -> KpiRow:
+        """Totals for one state or the whole country."""
+        count = cents = 0
+        for _, c, s in self._rows(state):
+            count += c
+            cents += s
+        return KpiRow(count=count, sum_cents=cents, per_second=count / self.window)
+
+    def top_merchants(
+        self,
+        *,
+        state: str | None,
+        n: int,
+        brand: str | None = None,
+        metric: str = "count",
+    ) -> list[MerchantRow]:
+        """The ``n`` merchants with the most payments (or volume)."""
+        rows = [
+            (merchant, count, cents)
+            for merchant, count, cents in self._rows(state)
+            if brand is None or merchant.brand == brand
+        ]
+        if metric == "count":
+            rows.sort(key=lambda r: (-r[1], r[0].id))
+        else:
+            rows.sort(key=lambda r: (-r[2], r[0].id))
+        return [
+            MerchantRow(
+                m.id, m.name, m.brand, m.specialty, m.city, m.state, count, cents
+            )
+            for m, count, cents in rows[:n]
+        ]
+
+
+async def window_totals(
+    engine: AsyncEngine, since: int, window: int, directory: dict[int, MerchantRef]
+) -> WindowTotals:
+    """Per-merchant totals since ``since``.
+
+    ``INDEXED BY`` keeps SQLite on the time-window index: left alone it
+    prefers ``idx_payments_merchant_id`` for the GROUP BY and scans the
+    whole table, which grows with up to 24 hours of payments.
+    """
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text(
+                "SELECT merchant_id, COUNT(*), SUM(amount_cents) "
+                "FROM payments INDEXED BY idx_payments_window "
+                "WHERE created_at >= :since GROUP BY merchant_id"
+            ),
+            {"since": since},
+        )
+        by_merchant = {row[0]: (row[1], row[2]) for row in result}
+    return WindowTotals(window, by_merchant, directory)
 
 
 async def latest_payment_at(engine: AsyncEngine) -> int | None:

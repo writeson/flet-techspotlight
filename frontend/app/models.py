@@ -12,15 +12,51 @@ from typing import Any, Literal
 
 Metric = Literal["count", "volume"]
 
+#: Per-capita rates are per this many residents.
+PER_CAPITA = 100_000
+#: Areas with fewer residents get no rate (gray): a mostly commercial zip
+#: code with 50 residents and a busy clinic would otherwise top the scale.
+MIN_POPULATION = 1_000
+
+
+def per_capita_rate(value: float, population: int | None) -> float | None:
+    """``value`` per 100k residents, or ``None`` when there are too few."""
+    if population is None or population < MIN_POPULATION:
+        return None
+    return value / population * PER_CAPITA
+
 
 @dataclass(frozen=True)
 class StateActivity:
     state: str
     count: int
     sum_cents: int
+    population: int | None = None
 
     def value(self, metric: Metric) -> int:
         return self.count if metric == "count" else self.sum_cents
+
+    def measure(self, metric: Metric, per_capita: bool = False) -> float | None:
+        """The total, or the rate per 100k residents (``None``: too few)."""
+        value = self.value(metric)
+        return per_capita_rate(value, self.population) if per_capita else value
+
+
+@dataclass(frozen=True)
+class ZipActivity:
+    zipcode: str
+    state: str
+    count: int
+    sum_cents: int
+    population: int | None = None
+
+    def value(self, metric: Metric) -> int:
+        return self.count if metric == "count" else self.sum_cents
+
+    def measure(self, metric: Metric, per_capita: bool = False) -> float | None:
+        """The total, or the rate per 100k residents (``None``: too few)."""
+        value = self.value(metric)
+        return per_capita_rate(value, self.population) if per_capita else value
 
 
 @dataclass(frozen=True)
@@ -28,6 +64,7 @@ class Kpis:
     count: int
     sum_cents: int
     per_second: float
+    population: int | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +102,7 @@ class Dashboard:
     metric: Metric
     latest_payment_at: int | None
     states: tuple[StateActivity, ...]
+    zips: tuple[ZipActivity, ...]
     kpis: Kpis
     timeseries: tuple[MinutePoint, ...]
     top_merchants: tuple[TopMerchant, ...]
@@ -78,6 +116,7 @@ class Dashboard:
             metric=data.get("metric", "count"),
             latest_payment_at=data.get("latest_payment_at"),
             states=tuple(StateActivity(**s) for s in data["states"]),
+            zips=tuple(ZipActivity(**z) for z in data.get("zips", [])),
             kpis=Kpis(**data["kpis"]),
             timeseries=tuple(MinutePoint(**p) for p in data["timeseries"]),
             top_merchants=tuple(TopMerchant(**m) for m in data["top_merchants"]),
@@ -85,6 +124,9 @@ class Dashboard:
 
     def activity_by_state(self) -> dict[str, StateActivity]:
         return {s.state: s for s in self.states}
+
+    def activity_by_zip(self) -> dict[str, ZipActivity]:
+        return {z.zipcode: z for z in self.zips}
 
 
 @dataclass(frozen=True)

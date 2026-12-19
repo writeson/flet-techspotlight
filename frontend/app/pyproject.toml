@@ -14,6 +14,7 @@ dependencies = [
 dev = [
     "flet-cli>=1.1.4",
     "flet-desktop>=1.1.4",
+    "flet-mcp==1.1.4",
     "flet-web>=1.1.4",
 ]
 # Only what serving the app as a web page needs: the Docker image installs

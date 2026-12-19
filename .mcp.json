@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "flet": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--project",
+        "frontend/app",
+        "flet",
+        "mcp"
+      ],
+      "env": {}
+    }
+  }
+}

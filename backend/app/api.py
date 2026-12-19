@@ -30,6 +30,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from heatmap_shared.db import db_path
 from pydantic import AfterValidator
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -59,6 +60,8 @@ from schemas import (
     Timeseries,
     TopMerchant,
     TopMerchants,
+    ZipActivity,
+    ZipActivityResponse,
 )
 
 logger = logging.getLogger("heatmap-api")
@@ -114,6 +117,30 @@ class Backend:
     cache: ResponseCache = field(default_factory=lambda: ResponseCache(CACHE_SECONDS))
     clock: Callable[[], float] = time.time
     state_abbrs: frozenset[str] = frozenset()
+    _populations: queries.Populations | None = None
+    _directory: dict[int, queries.MerchantRef] | None = None
+
+    async def totals(self, since: int, window: int) -> queries.WindowTotals:
+        """Per-merchant totals for the window, with the merchant directory.
+
+        The directory is reference data, read once; it is reread if a
+        payment names a merchant it doesn't have.
+        """
+        if self._directory is None:
+            self._directory = await queries.merchant_directory(self.read_engine)
+        totals = await queries.window_totals(
+            self.read_engine, since, window, self._directory
+        )
+        if any(m not in self._directory for m in totals.by_merchant):
+            self._directory = await queries.merchant_directory(self.read_engine)
+            totals = queries.WindowTotals(window, totals.by_merchant, self._directory)
+        return totals
+
+    async def populations(self) -> queries.Populations:
+        """Census populations, read once: they're reference data."""
+        if self._populations is None or not self._populations.by_state:
+            self._populations = await queries.populations(self.read_engine)
+        return self._populations
 
     async def valid_state(self, state: str | None) -> str | None:
         """Normalize ``state`` and check it against ``us_states``.
@@ -218,8 +245,28 @@ async def health(backend: BackendDep) -> Health:
     )
 
 
-def _activity(rows: list[queries.ActivityRow]) -> list[StateActivity]:
-    return [StateActivity(**asdict(row)) for row in rows]
+def _activity(
+    rows: list[queries.ActivityRow], populations: queries.Populations
+) -> list[StateActivity]:
+    return [
+        StateActivity(**asdict(row), population=populations.by_state.get(row.state))
+        for row in rows
+    ]
+
+
+def _zips(
+    rows: list[queries.ZipActivityRow], populations: queries.Populations
+) -> list[ZipActivity]:
+    return [
+        ZipActivity(**asdict(row), population=populations.by_zip.get(row.zipcode))
+        for row in rows
+    ]
+
+
+def _population(populations: queries.Populations, state: str | None) -> int | None:
+    if state is None:
+        return populations.total or None
+    return populations.by_state.get(state)
 
 
 def _merchants(rows: list[queries.MerchantRow]) -> list[TopMerchant]:
@@ -249,10 +296,28 @@ async def activity_states(backend: BackendDep, window: Window = 900) -> Activity
 
     async def compute() -> Activity:
         now = backend.clock()
-        rows = await queries.state_activity(backend.read_engine, int(now) - window)
-        return Activity(as_of=now, window=window, states=_activity(rows))
+        rows = (await backend.totals(int(now) - window, window)).states()
+        populations = await backend.populations()
+        return Activity(as_of=now, window=window, states=_activity(rows, populations))
 
     return await backend.cache.get(("activity", window), compute)
+
+
+@router.get("/activity/zips")
+async def activity_zips(
+    backend: BackendDep, window: Window = 900
+) -> ZipActivityResponse:
+    """Payment count and volume per zip code in the window."""
+
+    async def compute() -> ZipActivityResponse:
+        now = backend.clock()
+        rows = (await backend.totals(int(now) - window, window)).zips()
+        populations = await backend.populations()
+        return ZipActivityResponse(
+            as_of=now, window=window, zips=_zips(rows, populations)
+        )
+
+    return await backend.cache.get(("activity_zips", window), compute)
 
 
 @router.get("/kpis")
@@ -264,8 +329,15 @@ async def kpis(
 
     async def compute() -> KpisResponse:
         now = backend.clock()
-        row = await queries.kpis(backend.read_engine, int(now) - window, window, state)
-        return KpisResponse(as_of=now, window=window, state=state, **asdict(row))
+        row = (await backend.totals(int(now) - window, window)).kpis(state)
+        population = _population(await backend.populations(), state)
+        return KpisResponse(
+            as_of=now,
+            window=window,
+            state=state,
+            population=population,
+            **asdict(row),
+        )
 
     return await backend.cache.get(("kpis", window, state), compute)
 
@@ -301,14 +373,8 @@ async def merchants_top(
 
     async def compute() -> TopMerchants:
         now = backend.clock()
-        rows = await queries.top_merchants(
-            backend.read_engine,
-            int(now) - window,
-            state=state,
-            n=n,
-            brand=brand,
-            metric=metric,
-        )
+        totals = await backend.totals(int(now) - window, window)
+        rows = totals.top_merchants(state=state, n=n, brand=brand, metric=metric)
         return TopMerchants(
             as_of=now,
             window=window,
@@ -333,7 +399,8 @@ async def dashboard(
 ) -> Dashboard:
     """Everything one app refresh needs, in one round trip.
 
-    ``states`` always covers the whole country, so the map stays colored;
+    ``states`` and ``zips`` always cover the whole country, so the map
+    stays colored;
     ``kpis``, ``timeseries`` and ``top_merchants`` follow ``state``.
     """
     state = await backend.valid_state(state)
@@ -342,20 +409,24 @@ async def dashboard(
         now = backend.clock()
         since = int(now) - window
         engine = backend.read_engine
-        activity = await queries.state_activity(engine, since)
-        totals = await queries.kpis(engine, since, window, state)
+        window_totals = await backend.totals(since, window)
+        activity = window_totals.states()
+        zips = window_totals.zips()
+        totals = window_totals.kpis(state)
         series = await queries.timeseries(engine, int(now), DASHBOARD_MINUTES, state)
-        merchants = await queries.top_merchants(
-            engine, since, state=state, n=top, brand=brand, metric=metric
+        merchants = window_totals.top_merchants(
+            state=state, n=top, brand=brand, metric=metric
         )
+        populations = await backend.populations()
         return Dashboard(
             as_of=now,
             window=window,
             state=state,
             metric=metric,
             latest_payment_at=await queries.latest_payment_at(engine),
-            states=_activity(activity),
-            kpis=Kpis(**asdict(totals)),
+            states=_activity(activity, populations),
+            zips=_zips(zips, populations),
+            kpis=Kpis(**asdict(totals), population=_population(populations, state)),
             timeseries=_points(series),
             top_merchants=_merchants(merchants),
         )
@@ -441,6 +512,9 @@ def create_app(
         "heatmap. The same process runs the payments generator.",
         lifespan=lifespan,
     )
+    # The dashboard carries every zip code with payments (tens of
+    # thousands of rows); JSON that repetitive shrinks several times.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     if cors_origins:
         app.add_middleware(
             CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET"]

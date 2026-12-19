@@ -63,6 +63,9 @@ class StateActivity(BaseModel):
     state: str = Field(description="Two-letter abbreviation")
     count: int
     sum_cents: int
+    population: int | None = Field(
+        default=None, description="2020 census residents, for per-capita rates"
+    )
 
 
 class Activity(BaseModel):
@@ -76,10 +79,36 @@ class Activity(BaseModel):
     )
 
 
+class ZipActivity(BaseModel):
+    zipcode: str = Field(description="Five-digit zip code (ZCTA)")
+    state: str = Field(description="Two-letter abbreviation of its merchants' state")
+    count: int
+    sum_cents: int
+    population: int | None = Field(
+        default=None,
+        description="2020 census residents; small or null for mostly "
+        "commercial zip codes",
+    )
+
+
+class ZipActivityResponse(BaseModel):
+    """``GET /api/v1/activity/zips``."""
+
+    as_of: float
+    window: int
+    zips: list[ZipActivity] = Field(
+        description="Every zip code with payments in the window, busiest "
+        "first; zip codes without payments are omitted"
+    )
+
+
 class Kpis(BaseModel):
     count: int
     sum_cents: int
     per_second: float
+    population: int | None = Field(
+        default=None, description="Residents of the selected state, or the US"
+    )
 
 
 class KpisResponse(Kpis):
@@ -137,6 +166,10 @@ class Dashboard(BaseModel):
     states: list[StateActivity] = Field(
         description="Every state with payments in the window, busiest first, "
         "regardless of the selected state (the map colors all of them)"
+    )
+    zips: list[ZipActivity] = Field(
+        description="Every zip code with payments in the window, busiest "
+        "first, regardless of the selected state (the map colors all of them)"
     )
     kpis: Kpis = Field(description="Totals for the selected state, or the US")
     timeseries: list[MinutePoint] = Field(

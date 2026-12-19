@@ -10,7 +10,7 @@ import flet_charts as fch
 
 from colors import ColorScale, format_value
 from geometry import StateShape
-from models import Dashboard, Metric
+from models import Dashboard, Metric, per_capita_rate
 
 ALL = "all"
 WINDOW_LABELS = {300: "5m", 900: "15m", 3600: "1h"}
@@ -24,6 +24,11 @@ def kpi_money(cents: int) -> str:
     if dollars >= 1e4:
         return f"${dollars / 1e3:.1f}k"
     return f"${dollars:,.2f}"
+
+
+def _by(metric: Metric, per_capita: bool) -> str:
+    what = "payments" if metric == "count" else "volume"
+    return f"{what} per 100k residents" if per_capita else what
 
 
 def _section(title: str, *controls: ft.Control) -> ft.Control:
@@ -42,7 +47,9 @@ class Panel:
         on_metric: Callable[[Metric], None],
         on_window: Callable[[int], None],
         on_aspen: Callable[[bool], None],
+        on_per_capita: Callable[[bool], None],
         window: int,
+        per_capita: bool = False,
     ) -> None:
         self.names = {shape.abbr: shape.name for shape in shapes}
         self.state_filter = ft.Dropdown(
@@ -58,6 +65,15 @@ class Panel:
             on_select=lambda e: on_state(
                 None if e.control.value in (None, "", ALL) else e.control.value
             ),
+        )
+        self.per_capita = ft.SegmentedButton(
+            key="per_capita",
+            selected=["rate" if per_capita else "total"],
+            segments=[
+                ft.Segment(value="total", label="Total"),
+                ft.Segment(value="rate", label="Per 100k residents"),
+            ],
+            on_change=lambda e: on_per_capita(e.control.selected[0] == "rate"),
         )
         self.metric = ft.SegmentedButton(
             key="metric",
@@ -92,6 +108,7 @@ class Panel:
         )
         self.kpi_volume = ft.Text("–", key="kpi_volume", size=16)
         self.kpi_rate = ft.Text("–", key="kpi_rate", size=16)
+        self.kpi_per_capita = ft.Text("–", key="kpi_per_capita", size=14)
 
         self.line = fch.LineChart(
             height=160,
@@ -110,7 +127,7 @@ class Panel:
             bottom_axis=fch.ChartAxis(label_size=24),
         )
         self.top_states_title = ft.Text(
-            "Top states", theme_style=ft.TextThemeStyle.TITLE_SMALL
+            "Top states", key="top_title", theme_style=ft.TextThemeStyle.TITLE_SMALL
         )
         self.merchants_title = ft.Text(
             "Top merchants", theme_style=ft.TextThemeStyle.TITLE_SMALL
@@ -121,11 +138,18 @@ class Panel:
             [
                 ft.Row([self.state_filter]),
                 _section("Metric", self.metric),
+                _section("Measure", self.per_capita),
                 _section("Window", self.window),
                 self.aspen,
                 ft.Divider(),
                 ft.Column(
-                    [self.kpi_title, self.kpi_count, self.kpi_volume, self.kpi_rate],
+                    [
+                        self.kpi_title,
+                        self.kpi_count,
+                        self.kpi_volume,
+                        self.kpi_rate,
+                        self.kpi_per_capita,
+                    ],
                     spacing=2,
                 ),
                 ft.Divider(),
@@ -150,16 +174,34 @@ class Panel:
         *,
         metric: Metric,
         selected: str | None,
-        scale: ColorScale,
+        state_scale: ColorScale,
+        zip_scale: ColorScale,
         brand: str | None,
+        per_capita: bool = False,
     ) -> None:
+        """Bars show the top states, or a selected state's top zip codes,
+        colored like the map."""
         name = self.names.get(selected or "", "United States")
         self.kpi_title.value = name
         self.kpi_count.value = f"{board.kpis.count:,} payments"
         self.kpi_volume.value = f"{kpi_money(board.kpis.sum_cents)} volume"
         self.kpi_rate.value = f"{board.kpis.per_second:,.1f} payments/s"
+        population = board.kpis.population
+        count_rate = per_capita_rate(board.kpis.count, population)
+        cents_rate = per_capita_rate(board.kpis.sum_cents, population)
+        if count_rate is None or cents_rate is None or population is None:
+            self.kpi_per_capita.value = ""
+        else:
+            self.kpi_per_capita.value = (
+                f"{format_value(count_rate, 'count', True)} payments · "
+                f"{format_value(cents_rate, 'volume', True)} per 100k residents "
+                f"(pop. {population:,})"
+            )
         self._show_line(board, metric)
-        self._show_bars(board, metric, selected, scale)
+        if selected:
+            self._show_zip_bars(board, metric, selected, zip_scale, per_capita)
+        else:
+            self._show_bars(board, metric, selected, state_scale, per_capita)
         self._show_merchants(board, metric, selected, brand)
 
     def _show_line(self, board: Dashboard, metric: Metric) -> None:
@@ -211,48 +253,118 @@ class Panel:
         )
 
     def _show_bars(
-        self, board: Dashboard, metric: Metric, selected: str | None, scale: ColorScale
+        self,
+        board: Dashboard,
+        metric: Metric,
+        selected: str | None,
+        scale: ColorScale,
+        per_capita: bool = False,
     ) -> None:
-        ranked = sorted(board.states, key=lambda s: s.value(metric), reverse=True)
+        rated = [
+            (s, value)
+            for s in board.states
+            if (value := s.measure(metric, per_capita)) is not None
+        ]
+        ranked = sorted(rated, key=lambda pair: pair[1], reverse=True)
         top = ranked[:TOP_STATES]
-        if selected and selected not in {s.state for s in top}:
-            top = top + [s for s in ranked if s.state == selected]
-        self.top_states_title.value = (
-            f"Top states by {'payments' if metric == 'count' else 'volume'}"
+        if selected and selected not in {s.state for s, _ in top}:
+            top = top + [pair for pair in ranked if pair[0].state == selected]
+        self.top_states_title.value = f"Top states by {_by(metric, per_capita)}"
+        self._draw_bars(
+            [
+                (
+                    s.state,
+                    value,
+                    f"{self.names.get(s.state, s.state)}: "
+                    f"{format_value(value, metric, per_capita)}",
+                    s.state == selected,
+                )
+                for s, value in top
+            ],
+            metric,
+            scale,
+            per_capita=per_capita,
         )
-        peak = max((s.value(metric) for s in top), default=0)
+
+    def _show_zip_bars(
+        self,
+        board: Dashboard,
+        metric: Metric,
+        selected: str | None,
+        scale: ColorScale,
+        per_capita: bool = False,
+    ) -> None:
+        """The busiest zip codes, in the selected state or the whole US."""
+        rated = [
+            (z, value)
+            for z in board.zips
+            if (selected is None or z.state == selected)
+            and (value := z.measure(metric, per_capita)) is not None
+        ]
+        top = sorted(rated, key=lambda pair: pair[1], reverse=True)[:TOP_STATES]
+        where = self.names.get(selected or "", "the US")
+        self.top_states_title.value = (
+            f"Top zip codes in {where} by {_by(metric, per_capita)}"
+        )
+        self._draw_bars(
+            [
+                (
+                    z.zipcode,
+                    value,
+                    f"{z.zipcode} ({z.state}): "
+                    f"{format_value(value, metric, per_capita)}",
+                    False,
+                )
+                for z, value in top
+            ],
+            metric,
+            scale,
+            label_size=9,
+            per_capita=per_capita,
+        )
+
+    def _draw_bars(
+        self,
+        bars: list[tuple[str, float, str, bool]],
+        metric: Metric,
+        scale: ColorScale,
+        label_size: int = 10,
+        per_capita: bool = False,
+    ) -> None:
+        """(label, value, tooltip, highlighted) per bar, left to right."""
+        peak = max((value for _, value, _, _ in bars), default=0)
         self.bars.max_y = max(peak * 1.1, 1)
         self.bars.groups = [
             fch.BarChartGroup(
                 x=i,
                 rods=[
                     fch.BarChartRod(
-                        to_y=s.value(metric),
+                        to_y=value,
                         width=16,
-                        color=scale.color(s.value(metric)),
+                        color=scale.color(value),
                         border_radius=3,
                         border_side=ft.BorderSide(2, ft.Colors.ON_SURFACE)
-                        if s.state == selected
+                        if highlighted
                         else None,
-                        tooltip=f"{self.names.get(s.state, s.state)}: "
-                        f"{format_value(s.value(metric), metric)}",
+                        tooltip=tooltip,
                     )
                 ],
             )
-            for i, s in enumerate(top)
+            for i, (_, value, tooltip, highlighted) in enumerate(bars)
         ]
         self.bars.bottom_axis = fch.ChartAxis(
             label_size=24,
             labels=[
-                fch.ChartAxisLabel(value=i, label=ft.Text(s.state, size=10))
-                for i, s in enumerate(top)
+                fch.ChartAxisLabel(value=i, label=ft.Text(label, size=label_size))
+                for i, (label, _, _, _) in enumerate(bars)
             ],
         )
         self.bars.left_axis = fch.ChartAxis(
             label_size=44,
             labels=[
                 fch.ChartAxisLabel(
-                    value=v, label=ft.Text(format_value(v, metric), size=10)
+                    value=v,
+                    label=ft.Text(format_value(v, metric, per_capita), size=10),
                 )
                 for v in (0, peak / 2, peak)
                 if peak

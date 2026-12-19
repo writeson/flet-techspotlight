@@ -1,4 +1,5 @@
-"""US Payments Heatmap: live payment activity per state, from the backend API.
+"""US Payments Heatmap: live payment activity per zip code or state, from the
+backend API.
 
 The app never opens the database. It polls ``GET /api/v1/dashboard`` every
 20 s (``refresh.py``) and redraws the map (``heatmap.py``) and the side
@@ -17,7 +18,7 @@ import flet as ft
 
 from api_client import ApiClient, ApiError
 from app_state import AppState, now, status_text
-from geometry import load_states
+from geometry import load_states, load_zips
 from heatmap import HeatmapView
 from models import Metric
 from panel import Panel
@@ -40,14 +41,21 @@ class HeatmapApp:
         self.client = ApiClient(self.base_url)
         self.state = AppState(dark=page.theme_mode == ft.ThemeMode.DARK)
         shapes = load_states()
-        self.map = HeatmapView(shapes, on_select=self.select, dark=self.state.dark)
+        self.map = HeatmapView(
+            shapes,
+            load_zips(),
+            on_select=self.select,
+            dark=self.state.dark,
+        )
         self.panel = Panel(
             shapes,
             on_state=self.select,
             on_metric=self.set_metric,
             on_window=self.set_window,
             on_aspen=self.set_aspen,
+            on_per_capita=self.set_per_capita,
             window=self.state.window,
+            per_capita=self.state.per_capita,
         )
         self.refresher = Refresher(self.refresh)
         self.status = ft.Text(status_text(self.state), key="status", size=12)
@@ -194,13 +202,20 @@ class HeatmapApp:
     def redraw(self) -> None:
         board = self.state.dashboard
         if board is not None:
-            self.map.set_data(board.activity_by_state(), self.state.metric)
+            self.map.set_data(
+                board.activity_by_state(),
+                self.state.metric,
+                board.activity_by_zip(),
+                per_capita=self.state.per_capita,
+            )
             self.panel.show(
                 board,
                 metric=self.state.metric,
                 selected=self.state.selected,
-                scale=self.map.scale,
+                state_scale=self.map.state_scale,
+                zip_scale=self.map.zip_scale,
                 brand=self.state.brand,
+                per_capita=self.state.per_capita,
             )
         self.show_status()
 
@@ -248,6 +263,12 @@ class HeatmapApp:
         self.redraw()  # recolor from the data on hand at once
         self.page.update()
         self.refresher.wake()
+
+    def set_per_capita(self, on: bool) -> None:
+        """Totals or rates per 100k residents; the data on hand has both."""
+        self.state.per_capita = on
+        self.redraw()
+        self.page.update()
 
     def set_window(self, window: int) -> None:
         self.state.window = window

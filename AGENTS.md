@@ -13,13 +13,15 @@ backend process owns one SQLite database (schema by Alembic migrations in
   payments generator running inside it as a periodic asyncio task that
   inserts 500–2000 `payments` rows every 10 seconds, and a read-only REST
   API under `/api/v1` (`health`, `states`, `dashboard`, `activity/states`,
-  `kpis`, `timeseries`, `merchants/top`; responses cached 5 s). Each payment belongs to one of 4000
-  synthetic medical `merchants` (600 Aspen Dental locations), chosen by
+  `kpis`, `timeseries`, `merchants/top`; responses cached 5 s). Each payment belongs to one of 40,000
+  synthetic medical `merchants` (at least one in every populated zip code;
+  600 Aspen Dental locations), chosen by
   practice size, zip code density, and a bell curve over 9–5 business hours
   in the merchant's time zone. Amounts are 1000–200000 cents, mostly
   1000–5000. Payments older than 24 h are deleted.
 - `frontend/app/` — the Flet app: a US map (flet-map) with each state's
-  polygon colored blue (low) to red (high), and a side panel of KPIs and
+  polygon colored light yellow (low) to dark red (high), switching to zip-code polygons
+  when a state is selected or the map is zoomed in, and a side panel of KPIs and
   charts (flet-charts). It **never opens the database**: it polls
   `GET /api/v1/dashboard` every 20 s, at `http://127.0.0.1:8000`
   (`http://10.0.2.2:8000` in the Android emulator). Design:
@@ -51,9 +53,14 @@ single root `uv.lock`:
   (`init_reference_tables.py`, which also calls `init_zcta_population.py`;
   `load_state_boundaries.py`, `load_zcta_boundaries.py`), the merchant
   generator (`init_merchants.py`), `verify_zcta_population.py`,
-  `export_map_geometry.py` (writes the app's simplified state outlines,
-  `frontend/app/assets/geo/us_states.json`, which is committed) and
-  `audit_dependencies.sh` (pip-audit loop).
+  `export_map_geometry.py` (writes the app's simplified outlines,
+  `frontend/app/assets/geo/us_states.json` and `us_zips.json.gz` (gzipped:
+  plain JSON exceeds the 3000 KB large-file hook), which are
+  committed; rerun it after reloading merchants, since `us_zips.json.gz` holds
+  only the merchants' zip codes), `coverage.py` (its topology-preserving
+  simplification: shared borders are simplified once so neighboring zip
+  codes never overlap; never go back to simplifying each shape on its own)
+  and `audit_dependencies.sh` (pip-audit loop).
 - `backend/tests/` — pytest suite for the generator, the API, the merchant
   generator, the census loaders' helpers and the migrations. Its
   `pythonpath` adds `../app` and `../tools` (flat modules). Tests build a

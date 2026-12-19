@@ -11,6 +11,7 @@ dependencies = [
     "heatmap-shared",
     "httpx2>=2.18.1",  # FastAPI's test client (starlette prefers httpx2)
     "pytest>=9.0",
+    "shapely>=2.1",  # backend/tools/coverage.py
     "sqlalchemy[asyncio]>=2.0",
     "sqlmodel>=0.0.24",
     "uvicorn>=0.54.0",

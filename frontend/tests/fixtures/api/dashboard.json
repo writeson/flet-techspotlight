@@ -3,6 +3,7 @@
   "kpis": {
     "count": 1081,
     "per_second": 1.201111111111111,
+    "population": 521300,
     "sum_cents": 4555493
   },
   "latest_payment_at": 1800000000,
@@ -10,19 +11,22 @@
   "state": null,
   "states": [
     {
-      "count": 796,
+      "count": 850,
+      "population": 242000,
       "state": "NY",
-      "sum_cents": 3371234
+      "sum_cents": 3609327
     },
     {
-      "count": 284,
+      "count": 229,
+      "population": 217000,
       "state": "CA",
-      "sum_cents": 1181632
+      "sum_cents": 941061
     },
     {
-      "count": 1,
+      "count": 2,
+      "population": 62300,
       "state": "WY",
-      "sum_cents": 2627
+      "sum_cents": 5105
     }
   ],
   "timeseries": [
@@ -330,53 +334,93 @@
   "top_merchants": [
     {
       "brand": null,
-      "city": "New York",
-      "count": 32,
-      "id": 200,
-      "name": "Kerr Chiropractic",
-      "specialty": "chiropractic",
-      "state": "NY",
-      "sum_cents": 225980
-    },
-    {
-      "brand": null,
-      "city": "New York",
-      "count": 31,
-      "id": 146,
-      "name": "Brookside Immediate Care",
+      "city": "San Francisco",
+      "count": 34,
+      "id": 166,
+      "name": "Harbor Immediate Care",
       "specialty": "urgent care",
-      "state": "NY",
-      "sum_cents": 113475
+      "state": "CA",
+      "sum_cents": 92103
     },
     {
       "brand": null,
-      "city": "Brooklyn",
+      "city": "New York",
       "count": 29,
-      "id": 162,
-      "name": "Clearwater Immediate Care",
+      "id": 150,
+      "name": "Premier Urgent Care",
       "specialty": "urgent care",
       "state": "NY",
-      "sum_cents": 84313
+      "sum_cents": 101584
     },
     {
       "brand": null,
       "city": "New York",
-      "count": 24,
-      "id": 141,
-      "name": "Freeman Pediatric Associates",
+      "count": 23,
+      "id": 111,
+      "name": "New York Urgent Care",
+      "specialty": "urgent care",
+      "state": "NY",
+      "sum_cents": 75253
+    },
+    {
+      "brand": null,
+      "city": "New York",
+      "count": 22,
+      "id": 126,
+      "name": "New York Dental Care",
+      "specialty": "dental",
+      "state": "NY",
+      "sum_cents": 60070
+    },
+    {
+      "brand": null,
+      "city": "New York",
+      "count": 22,
+      "id": 145,
+      "name": "Bell Pediatric Associates",
       "specialty": "pediatrics",
       "state": "NY",
-      "sum_cents": 98842
+      "sum_cents": 86391
+    },
+    {
+      "brand": "Aspen Dental",
+      "city": "Brooklyn",
+      "count": 21,
+      "id": 18,
+      "name": "Aspen Dental - Brooklyn 11201 #2",
+      "specialty": "dental",
+      "state": "NY",
+      "sum_cents": 224114
+    },
+    {
+      "brand": null,
+      "city": "New York",
+      "count": 21,
+      "id": 102,
+      "name": "Ryan OB/GYN Associates",
+      "specialty": "women's health",
+      "state": "NY",
+      "sum_cents": 80441
+    },
+    {
+      "brand": "Aspen Dental",
+      "city": "New York",
+      "count": 20,
+      "id": 17,
+      "name": "Aspen Dental - New York 10001 #3",
+      "specialty": "dental",
+      "state": "NY",
+      "sum_cents": 63977
     },
     {
       "brand": null,
       "city": "New York",
       "count": 20,
-      "id": 97,
-      "name": "New York Dental Care",
-      "specialty": "dental",
+      "id": 180,
+      "name": "Pineda Walk-In Clinic",
+      "specialty": "urgent care",
       "state": "NY",
-      "sum_cents": 77198
+      "sum_cents": 75281
     },
     {
       "brand": "Aspen Dental",
@@ -386,48 +430,101 @@
       "name": "Aspen Dental - New York 10002 #5",
       "specialty": "dental",
       "state": "NY",
-      "sum_cents": 54463
-    },
-    {
-      "brand": "Aspen Dental",
-      "city": "Brooklyn",
-      "count": 18,
-      "id": 18,
-      "name": "Aspen Dental - Brooklyn 11201 #2",
-      "specialty": "dental",
-      "state": "NY",
-      "sum_cents": 59135
-    },
-    {
-      "brand": null,
-      "city": "New York",
-      "count": 16,
-      "id": 34,
-      "name": "Smith Family Dentistry",
-      "specialty": "dental",
-      "state": "NY",
-      "sum_cents": 42491
-    },
-    {
-      "brand": null,
-      "city": "New York",
-      "count": 16,
-      "id": 98,
-      "name": "Meadow Women's Health",
-      "specialty": "women's health",
-      "state": "NY",
-      "sum_cents": 58505
-    },
-    {
-      "brand": null,
-      "city": "Brooklyn",
-      "count": 16,
-      "id": 107,
-      "name": "Riverside Urgent Care",
-      "specialty": "urgent care",
-      "state": "NY",
-      "sum_cents": 61372
+      "sum_cents": 53752
     }
   ],
-  "window": 900
+  "window": 900,
+  "zips": [
+    {
+      "count": 448,
+      "population": 75000,
+      "state": "NY",
+      "sum_cents": 1711453,
+      "zipcode": "10002"
+    },
+    {
+      "count": 224,
+      "population": 32000,
+      "state": "NY",
+      "sum_cents": 849563,
+      "zipcode": "10001"
+    },
+    {
+      "count": 172,
+      "population": 60000,
+      "state": "NY",
+      "sum_cents": 1017581,
+      "zipcode": "11201"
+    },
+    {
+      "count": 172,
+      "population": 68000,
+      "state": "CA",
+      "sum_cents": 762642,
+      "zipcode": "94110"
+    },
+    {
+      "count": 34,
+      "population": 57000,
+      "state": "CA",
+      "sum_cents": 115762,
+      "zipcode": "90001"
+    },
+    {
+      "count": 20,
+      "population": 30000,
+      "state": "CA",
+      "sum_cents": 55865,
+      "zipcode": "94103"
+    },
+    {
+      "count": 3,
+      "population": 27000,
+      "state": "NY",
+      "sum_cents": 16780,
+      "zipcode": "12205"
+    },
+    {
+      "count": 2,
+      "population": 30000,
+      "state": "NY",
+      "sum_cents": 8419,
+      "zipcode": "14850"
+    },
+    {
+      "count": 2,
+      "population": 22000,
+      "state": "CA",
+      "sum_cents": 3160,
+      "zipcode": "93422"
+    },
+    {
+      "count": 1,
+      "population": 18000,
+      "state": "NY",
+      "sum_cents": 5531,
+      "zipcode": "13820"
+    },
+    {
+      "count": 1,
+      "population": 32000,
+      "state": "WY",
+      "sum_cents": 3216,
+      "zipcode": "82001"
+    },
+    {
+      "count": 1,
+      "population": 30000,
+      "state": "WY",
+      "sum_cents": 1889,
+      "zipcode": "82601"
+    },
+    {
+      "count": 1,
+      "population": 40000,
+      "state": "CA",
+      "sum_cents": 3632,
+      "zipcode": "95482"
+    }
+  ]
 }

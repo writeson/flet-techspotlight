@@ -106,6 +106,43 @@ def test_activity_matches_sql(client, payments_db, window):
     assert body["window"] == window and body["as_of"] == NOW
 
 
+@pytest.mark.parametrize("window", [300, 3600])
+def test_zip_activity_matches_sql(client, payments_db, window):
+    body = client.get("/api/v1/activity/zips", params={"window": window}).json()
+    expected = sql(
+        payments_db,
+        "SELECT zipcode, state, COUNT(*), SUM(amount_cents) FROM payments "
+        "WHERE created_at >= ? GROUP BY zipcode",
+        NOW - window,
+    )
+    assert {
+        (z["zipcode"], z["state"], z["count"], z["sum_cents"]) for z in body["zips"]
+    } == set(expected)
+    counts = [z["count"] for z in body["zips"]]
+    assert counts == sorted(counts, reverse=True)
+    assert body["window"] == window and body["as_of"] == NOW
+
+
+def test_populations_come_from_zcta_density(client, payments_db):
+    body = client.get("/api/v1/dashboard", params={"window": 3600}).json()
+    by_state = dict(
+        sql(
+            payments_db,
+            "SELECT s.state_abbr, SUM(d.population) FROM zcta_density AS d "
+            "JOIN us_states AS s ON s.state_fips = d.state_fips GROUP BY 1",
+        )
+    )
+    by_zip = dict(sql(payments_db, "SELECT zcta5, population FROM zcta_density"))
+    assert body["states"] and body["zips"]
+    for row in body["states"]:
+        assert row["population"] == by_state[row["state"]] > 0
+    for row in body["zips"]:
+        assert row["population"] == by_zip[row["zipcode"]]
+    assert body["kpis"]["population"] == sum(by_state.values())
+    ca = client.get("/api/v1/kpis", params={"state": "CA"}).json()
+    assert ca["population"] == by_state["CA"]
+
+
 @pytest.mark.parametrize("state", [None, "CA", "ny"])
 def test_kpis_match_sql(client, payments_db, state):
     params = {"window": 300} | ({"state": state} if state else {})
@@ -169,13 +206,17 @@ def test_dashboard_combines_the_parts(client):
     body = client.get("/api/v1/dashboard", params=params).json()
     kpis = client.get("/api/v1/kpis", params={"window": 900, "state": "CA"}).json()
     activity = client.get("/api/v1/activity/states", params={"window": 900}).json()
+    zips = client.get("/api/v1/activity/zips", params={"window": 900}).json()
     series = client.get("/api/v1/timeseries", params={"state": "CA"}).json()
     top = client.get(
         "/api/v1/merchants/top", params={"window": 900, "state": "CA", "n": 3}
     ).json()
-    assert body["kpis"] == {k: kpis[k] for k in ("count", "sum_cents", "per_second")}
+    assert body["kpis"] == {
+        k: kpis[k] for k in ("count", "sum_cents", "per_second", "population")
+    }
     # The map stays national while the panel follows the state.
     assert body["states"] == activity["states"]
+    assert body["zips"] == zips["zips"]
     assert body["timeseries"] == series["points"]
     assert body["top_merchants"] == top["merchants"]
     assert body["latest_payment_at"] <= NOW
@@ -219,6 +260,7 @@ def test_endpoints_never_write(payments_db):
         for path in (
             "states",
             "activity/states",
+            "activity/zips",
             "kpis",
             "timeseries",
             "merchants/top",

@@ -23,7 +23,7 @@ phones and other networks are out of scope.
 ## Goals
 
 - Show a **US map colored by payment activity**: each state's polygon is
-  filled on a **blue (low) to red (high)** color scale. Selecting a state
+  filled on a **light yellow (low) to dark red (high)** color scale. Selecting a state
   highlights its polygon outline (Q13). Nothing on the map is drawn as
   circles, and there is no zip-code drill-down on the map.
 - **Update live** every 20 s (Q5). The generator inserts a batch every 10 s.
@@ -223,28 +223,33 @@ later (Q2).
 `LineChart` shows payments per minute, and `BarChart` shows the top states
 or merchants. It also pins `flet==1.1.4`.
 
-### Color scale: blue (low) to red (high)
+### Color scale: light yellow (low) to dark red (high)
 
-- **Palette.** A 9-step scale from blue to red: the ColorBrewer *RdYlBu*
-  scheme reversed, with its near-white middle step removed so no state
-  blends into the background:
+- **Palette.** The 9-step ColorBrewer *YlOrRd* scheme, in its own order
+  (it replaced a reversed *RdYlBu*, blue to red):
 
   | step | 1 (low) | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 (high) |
   |---|---|---|---|---|---|---|---|---|---|
-  | color | `#313695` | `#4575b4` | `#74add1` | `#abd9e9` | `#fee090` | `#fdae61` | `#f46d43` | `#d73027` | `#a50026` |
+  | color | `#ffffcc` | `#ffeda0` | `#fed976` | `#feb24c` | `#fd8d3c` | `#fc4e2a` | `#e31a1c` | `#bd0026` | `#800026` |
 
-  RdYlBu is ordered by lightness as well as hue and stays readable for the
-  common forms of color blindness, unlike a full rainbow. The legend and
-  tooltips also give the numbers, so the map never depends on color alone.
+  YlOrRd is a single-direction (sequential) scheme ordered by lightness,
+  so "more" always reads as "darker", and it stays readable for the common
+  forms of color blindness, unlike a full rainbow. Its lowest step is
+  almost white: in light mode the quietest states rely on their gray
+  outline to stand out from the page. The legend and tooltips also give
+  the numbers, so the map never depends on color alone.
+- **Labels** on the state polygons are black or white, whichever contrasts
+  more with the fill (`colors.needs_white_text`): white on steps 7–9.
 - **Log scale.** State values span more than 50× (California versus
   Wyoming), so the nine steps are equal widths in log space, between the
   smallest and largest nonzero state values in the current window.
-  Otherwise a few large states would be red and every other state blue.
+  Otherwise a few large states would be dark red and every other state
+  pale yellow.
 - **The scale always spans all states.** Selecting a state doesn't rescale
   the colors, so a state's color means the same thing whether or not it is
   selected.
 - **No payments** gets a neutral gray fill (`#bdbdbd` in light mode,
-  `#424242` in dark), not the lowest blue.
+  `#424242` in dark), not the lowest yellow.
 - **The legend** shows the step boundaries in the current metric's units
   ("120 – 400 payments", "$12k – $38k").
 - **Both themes use the same fill colors.** Borders and labels change per
@@ -328,12 +333,12 @@ If the backend isn't running, the app shows "Offline" and keeps retrying
 │                                               │ State   [All states▾]│
 │                                               │ Metric  (Count|$)    │
 │              MAP (flet-map)                   │ Window  (5m|15m|1h)  │
-│   state polygons, blue (low) → red (high);    │──────────────────────│
+│   state polygons, yellow (low) → red (high);  │──────────────────────│
 │   the selected state has a thick outline      │ 128,430 payments     │
 │                                               │ $6.52M volume        │
 │                                               │ 142 payments/s       │
 │ ┌ low ■■■■■■■■■ high ┐          [AK] [HI] [US] │──────────────────────│
-│   blue ──────── red                           │ per-minute LineChart │
+│   yellow ────── red                           │ per-minute LineChart │
 │                                               │──────────────────────│
 │                                               │ Top states / Top     │
 │                                               │ merchants (BarChart) │
@@ -345,14 +350,14 @@ If the backend isn't running, the app shows "Offline" and keeps retrying
   phone-sized screens and narrow windows, the map fills the top of the screen and the panel
   scrolls below it. A phone-sized screen in landscape uses the
   side-by-side layout.
-- **Legend.** Nine swatches from blue to red with the step boundaries in
+- **Legend.** Nine swatches from light yellow to dark red with the step boundaries in
   the current metric's units, plus a gray "no payments" swatch.
 - **Alaska, Hawaii and territories.** The map is geographic, so it opens
   fitted to the contiguous US. Quick-jump chips (AK, HI, US) move the camera
   (Q7).
 - **Theme.** Light and dark modes using Material 3 with a seed color. The
   fill scale is the same in both, and borders and labels change per theme
-  (see [Color scale](#color-scale-blue-low-to-red-high)).
+  (see [Color scale](#color-scale-light-yellow-low-to-dark-red-high)).
 - **Touch targets.** Chips, toggles and buttons are at least 48 dp, for
   the mobile layouts.
 - **The counter and floating action button are removed** (Q6).
@@ -380,7 +385,7 @@ frontend/app/
   models.py        # dataclasses the UI uses (StateActivity, Kpis, Point, TopMerchant, ...)
   settings.py      # API base URL per platform (localhost or 10.0.2.2), env override
   geometry.py      # loads assets/geo/us_states.json; point-in-polygon; bboxes
-  colors.py        # blue-to-red palette, log-scale bucketing, legend stops
+  colors.py        # yellow-to-red palette, log-scale bucketing, legend stops
   heatmap.py       # builds and updates the flet-map Map and its state polygon layer
   panel.py         # side panel: filters, KPI tiles, charts, top lists
   app_state.py     # dataclass: selected state, metric, window, paused, last update
@@ -478,7 +483,7 @@ Each phase ends in a runnable app and its own commit.
 3. **App shell.** Remove the counter and `database.py`; add `api_client`,
    the per-platform API address, the responsive layout, header, app state,
    the refresh task with pause and backoff, and theme switching.
-4. **State heatmap.** The state polygon layer, the blue-to-red scale, the
+4. **State heatmap.** The state polygon layer, the yellow-to-red scale, the
    legend, hover tooltips, and live recoloring.
 5. **Selection.** Tap and dropdown selection, the highlighted outline,
    camera moves, panel filtering, and the AK/HI/US chips.
@@ -499,6 +504,84 @@ Each phase ends in a runnable app and its own commit.
 
 What was built differs from the plan above in these ways, each for a
 reason found while building it:
+
+- **Zip codes, added after the first build.** This replaces "there is no
+  zip-code layer" above. The map starts on the states view and switches
+  to zip codes on its own when a state is selected or the map is zoomed in
+  (an earlier **Map** toggle between the two was removed). With zip codes
+  showing:
+  - Each zip code is its own `PolygonMarker` in a zip layer drawn above
+    the states. No circles. Zip codes without payments (or without a
+    rate) are transparent, and the states underneath show their
+    state-level color at 35% opacity (`STATE_FADE`), so the map is never
+    mostly empty. The selected state is the exception: under its zip
+    codes it is a plain backdrop (white, or black in dark mode;
+    `SELECTED_BACKDROP_*` in `colors.py`), so its zip codes without
+    payments read as empty instead of taking the state's color.
+  - Only zip codes with merchants are drawn, since payments only ever
+    happen there. `init_merchants.py` now puts at least one practice in
+    every populated ZCTA (40,000 merchants), so that is all 33,499.
+    `export_map_geometry.py` writes `assets/geo/us_zips.json.gz` (gzipped, about 1.7 MB) from
+    `cb_2020_us_zcta520_500k` and the `merchants` table (rerun it after
+    reloading merchants). To keep 33,499 polygons drawable, each is
+    simplified in proportion to its size (15% of its larger side, at least
+    0.004°), keeping the coverage's topology: each border between two zip
+    codes is simplified once, with the smaller one's tolerance, and both
+    use it (`backend/tools/coverage.py`), so neighbors don't overlap.
+    Simplifying each zip code on its own, as the first version did, left
+    6.3% of the area overlapping and 5,584 zip codes more than a quarter
+    covered by a neighbor. Holes (usually a zip code inside another) are
+    cut into the ring with a zero-width slit, since flet-map can't draw
+    holes: 322k points, 8.7 MB (1.7 MB gzipped, as it ships). Shapes
+    are rough when zoomed in.
+  - **Only the zip codes in view are drawn.** All 33,499 at once made
+    every update take over a second in the test host and broke the UI
+    tests, and read as specks at country scale. Now the zip layer is empty
+    when zoomed out (the map shows solid state colors, the "per state"
+    legend and a "Zoom in or pick a state to see zip codes" hint). It
+    fills with the zip codes in view when a state is selected (always) or
+    the zoom reaches `ZIP_MIN_ZOOM` (5.5, about one large state on
+    screen), at most `MAX_VISIBLE_ZIPS` (4,000; a selected state's own
+    zip codes if its view holds more). The view is recomputed 0.3 s after
+    the camera stops (`on_position_change`) and directly after a camera
+    move the app makes. Polygons are built the first time a zip code comes
+    into view. `geometry.bbox_for_camera` turns the camera into the
+    visible area, the inverse of `camera_for_bbox`.
+  - A 1° grid (`geometry.ZipIndex`) finds the zip code under the pointer
+    and the zip codes in view.
+  - With 40,000 merchants, joining every payment to its merchant in SQL
+    took 0.5–0.9 s per query. The API now reads per-merchant totals once
+    per request (`queries.window_totals`, pinned to
+    `idx_payments_window` with `INDEXED BY`, because SQLite otherwise
+    scans the whole table through `idx_payments_merchant_id`) and sums
+    states, zip codes, KPIs and top merchants in Python from a cached
+    merchant directory. Responses are gzipped (the zip list is up to
+    ~2 MB of JSON, ~300 KB compressed). A dashboard takes 0.3–0.6 s.
+  - The color scale spans every zip code in the country; the legend says
+    "per zip code". The hover card shows the zip code, its city and state.
+  - Tapping still selects the state. The panel's bar chart shows the top
+    states, or the selected state's top zip codes, colored on the same
+    scale as the map.
+  - `/api/v1/dashboard` gained a `zips` list (zip code, state, count,
+    volume, for the whole country), and `/api/v1/activity/zips` returns
+    the same on its own. Switching views doesn't refetch.
+- **Per-capita rates.** A **Measure** toggle in the panel (key
+  `per_capita`): **Total** (the default) or **Per 100k residents**.
+  - Populations are 2020 census counts from `zcta_density`: a zip code's
+    own, and a state's as the sum of its ZCTAs (within 0.1% of the
+    official count). The API adds `population` to every `states` and
+    `zips` row and to `kpis` (the selected state, or the US); the backend
+    reads them once and keeps them.
+  - Rate = value / population × 100,000, for count and for volume. Areas
+    under `MIN_POPULATION` (1,000) residents get no rate and stay gray.
+  - Rate scales cap at the 99th percentile (`CAP_QUANTILE`); values above
+    it take the top color and the legend's top reads "N+". Total scales
+    are unchanged (log, min to max).
+  - The bar chart ranks by the rate, the hover card adds the rate and
+    population, and the KPIs add a per-100k line. Switching doesn't
+    refetch.
+  - The generator places merchants by `population × sqrt(density)`, so
+    even per capita, dense states (NY, DC, CA) run warmer than rural ones.
 
 - **Covering index instead of `(created_at, state)`.** Measured on a copy
   of the database with an hour of generator data (about 405 000 payments),

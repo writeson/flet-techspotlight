@@ -3,7 +3,7 @@
 Fills the ``merchants`` table (created by the Alembic migrations) with
 medical practices placed in real ZCTAs, weighted toward dense areas:
 
-- **Aspen Dental locations** (``--aspen``, default 600 of 4000). ZCTAs at or
+- **Aspen Dental locations** (``--aspen``, default 600 of 40000). ZCTAs at or
   above the national 75th percentile of density are eligible. Every state
   (and DC) gets at least one location, and the rest are shared out in
   proportion to each state's population living in eligible ZCTAs. A state
@@ -12,14 +12,19 @@ medical practices placed in real ZCTAs, weighted toward dense areas:
   ``population * sqrt(density)``. Each is named "Aspen Dental - {city}"; a
   second location in the same city adds its zip code
   ("Aspen Dental - San Francisco 94110").
-- **Independent practices** (the rest) are placed by sampling ZCTAs
-  nationally with weight ``population * density ** ALPHA``. Names combine
+- **Independent practices** (the rest): first one in **every** populated
+  ZCTA, so every zip code on the map can have payments, then the remainder
+  by sampling ZCTAs nationally with weight ``population * density **
+  ALPHA``, so cities still get more. (``--no-every-zcta`` skips the one
+  per ZCTA and samples them all.) Names combine
   Faker last names with specialty templates, such as "Whitfield Family
   Dentistry" or "Plano Pediatrics", and are unique.
 
 City, state and zip always come from the chosen ZCTA (``zcta_density``);
 only the street address comes from Faker, so the address and the map agree.
-ZCTAs without a known city are skipped. ``activity_weight`` is a relative
+A ZCTA without a city name (about 700, mostly rural) borrows the city of
+the nearest ZCTA in its state that has one, by centroid, or else the
+state's most populous city. ``activity_weight`` is a relative
 practice size: lognormal, so most practices are small and a few are busy,
 scaled per specialty. The generator uses it to choose which merchants get
 payments.
@@ -33,7 +38,7 @@ references a merchant, all payments too.
 Usage (from the repo root, after ``init_reference_tables.py``):
 
     cd backend/tools
-    uv run python init_merchants.py --count 4000 --aspen 600 --seed 42
+    uv run python init_merchants.py --count 40000 --aspen 600 --seed 42
 """
 
 from __future__ import annotations
@@ -53,7 +58,9 @@ from faker.providers import BaseProvider
 from heatmap_shared.db import DB_PATH
 from heatmap_shared.schema import SchemaVersionError, require_schema_head
 
-DEFAULT_COUNT = 4000
+# Enough for one independent practice in each of the ~33,500 populated
+# ZCTAs plus Aspen Dental, with the rest weighted toward cities.
+DEFAULT_COUNT = 40000
 DEFAULT_ASPEN = 600
 DEFAULT_SEED = 42
 
@@ -224,13 +231,40 @@ class StateRef:
 
 
 def load_zctas(connection: sqlite3.Connection) -> list[Zcta]:
-    """Read the populated ZCTAs that have a city name."""
-    return [
-        Zcta(*row)
-        for row in connection.execute(
-            "SELECT zcta5, state_fips, population, density_per_sq_mi, city "
-            "FROM zcta_density WHERE city IS NOT NULL ORDER BY zcta5"
-        )
+    """Read every populated ZCTA, with a city name for each.
+
+    ZCTAs without a city borrow the nearest named one in their state (by
+    centroid), or the state's most populous named ZCTA's city when there
+    are no centroids. A ZCTA whose state has no named ZCTA is skipped.
+    """
+    rows = connection.execute(
+        "SELECT zcta5, state_fips, population, density_per_sq_mi, city, "
+        "centroid_lon, centroid_lat FROM zcta_density ORDER BY zcta5"
+    ).fetchall()
+    named: dict[str, list[tuple]] = defaultdict(list)
+    for row in rows:
+        if row[4] is not None:
+            named[row[1]].append(row)
+    zctas = []
+    for zcta5, state, population, density, city, lon, lat in rows:
+        if city is None:
+            city = _nearest_city(named.get(state, []), lon, lat)
+            if city is None:
+                continue
+        zctas.append(Zcta(zcta5, state, population, density, city))
+    return zctas
+
+
+def _nearest_city(candidates: list[tuple], lon: float | None, lat: float | None):
+    """The city of the nearest candidate row, or of the most populous one."""
+    if not candidates:
+        return None
+    located = [c for c in candidates if c[5] is not None and c[6] is not None]
+    if lon is None or lat is None or not located:
+        return max(candidates, key=lambda c: c[2])[4]
+    scale = math.cos(math.radians(lat))  # degrees of longitude shrink north
+    return min(located, key=lambda c: ((c[5] - lon) * scale) ** 2 + (c[6] - lat) ** 2)[
+        4
     ]
 
 
@@ -335,6 +369,7 @@ def generate_merchants(
     aspen: int = DEFAULT_ASPEN,
     seed: int = DEFAULT_SEED,
     created_at: int | None = None,
+    every_zcta: bool = True,
 ) -> list[dict]:
     """Generate merchant rows, ready to insert.
 
@@ -344,6 +379,8 @@ def generate_merchants(
     :param aspen: How many of them are Aspen Dental locations.
     :param seed: Seed for Faker and for all sampling.
     :param created_at: Epoch timestamp for every row; defaults to now.
+    :param every_zcta: Put one independent practice in every ZCTA before
+        sampling the rest.
     :returns: One dict per merchant, in ``merchants`` column names.
     :raises ValueError: When the arguments or the candidates can't work.
     """
@@ -351,6 +388,11 @@ def generate_merchants(
         raise ValueError(f"--aspen must be between 0 and --count ({count})")
     if not zctas:
         raise ValueError("no candidate ZCTAs: run init_reference_tables.py first")
+    if every_zcta and count - aspen < len(zctas):
+        raise ValueError(
+            f"--count must be at least --aspen + {len(zctas)} (one independent "
+            "practice per ZCTA), or pass --no-every-zcta"
+        )
     rng = random.Random(seed)
     fake = Faker("en_US")
     fake.seed_instance(seed)
@@ -392,14 +434,27 @@ def generate_merchants(
     weights = [z.population * z.density**ALPHA for z in zctas]
     specialties = list(SPECIALTIES)
     specialty_weights = [SPECIALTIES[s].weight for s in specialties]
-    for zcta in rng.choices(zctas, weights=weights, k=count - aspen):
+    independents = list(zctas) if every_zcta else []
+    independents += rng.choices(
+        zctas, weights=weights, k=count - aspen - len(independents)
+    )
+    for zcta in independents:
         specialty = rng.choices(specialties, weights=specialty_weights)[0]
         for _ in range(MAX_NAME_ATTEMPTS):
             name = fake.practice_name(specialty, zcta.city)
             if name not in names:
                 break
         else:
-            raise ValueError(f"could not find a unique {specialty} name")
+            # With tens of thousands of practices a specialty's templates
+            # can run out: tell them apart by place, as chains do.
+            name = f"{name} - {zcta.city}"
+            if name in names:
+                name = f"{name} {zcta.zcta5}"
+            suffix = 2
+            base = name
+            while name in names:
+                name = f"{base} #{suffix}"
+                suffix += 1
         add(zcta, name, None, specialty, SPECIALTIES[specialty].activity_scale)
     return rows
 
@@ -435,6 +490,12 @@ def main() -> None:
     parser.add_argument("--aspen", type=int, default=DEFAULT_ASPEN)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
+        "--no-every-zcta",
+        dest="every_zcta",
+        action="store_false",
+        help="don't put a practice in every ZCTA; sample them all by weight",
+    )
+    parser.add_argument(
         "--replace",
         action="store_true",
         help="delete existing merchants and ALL payments first",
@@ -450,6 +511,7 @@ def main() -> None:
             count=args.count,
             aspen=args.aspen,
             seed=args.seed,
+            every_zcta=args.every_zcta,
         )
         insert_merchants(connection, rows, replace=args.replace)
         connection.commit()
@@ -459,8 +521,9 @@ def main() -> None:
         connection.close()
 
     aspen_states = len({r["state"] for r in rows if r["brand"] == ASPEN_BRAND})
+    zips = len({r["zipcode"] for r in rows})
     print(
-        f"inserted {len(rows)} merchants into {args.db} "
+        f"inserted {len(rows)} merchants in {zips} zip codes into {args.db} "
         f"({args.aspen} {ASPEN_BRAND} locations in {aspen_states} states)"
     )
 

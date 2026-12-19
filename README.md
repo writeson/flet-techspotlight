@@ -57,10 +57,20 @@ than `localhost` because `localhost` resolves to IPv6 `::1` first, where
 another server on port 8000 (Docker Desktop, for example) may answer.
 Without the backend, the app shows "Offline" and keeps retrying.
 
-What you see: each state's polygon colored blue (fewest payments) to red
-(most), on a log scale, refreshed every 20 s. Pick a state in the dropdown
+What you see: each state colored light yellow (fewest payments) to dark red (most), on
+a log scale, refreshed every 20 s. Pick a state, or zoom in to about state
+level, and the map switches to that area's zip codes on their own color
+scale (zoom back out for the states view). Every populated zip code (about
+33,500) has at least one merchant, so every one can light up. Zip codes
+without payments in the window are see-through, and the states underneath
+show their own state-level color, faded, except the selected state, which
+shows white (black in dark mode) so its empty zip codes stand out. The panel's **Measure** toggle switches from totals to rates
+per 100k residents (2020 census), so populous states and zip codes stop
+dominating the map. Rates leave areas under 1,000 residents gray (mostly
+commercial zip codes, where a busy clinic would produce an absurd rate),
+and their color scale tops out at the 99th percentile. Pick a state in the dropdown
 or tap it on the map to outline it and filter the side panel (KPIs,
-per-minute chart, top states, top merchants). Switch between payment count
+per-minute chart, top zip codes, top merchants). Switch between payment count
 and dollar volume, and 5 min / 15 min / 1 h windows. AK / HI / US move the
 camera; the header has pause and light/dark mode.
 
@@ -109,7 +119,8 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   so the two processes can use it concurrently.
 - **Schema**: managed by Alembic migrations in `backend/migrations`; the
   SQLModel models in `shared/src/heatmap_shared/models.py` describe it.
-  `merchants` holds 4000 synthetic medical practices (600 of them Aspen
+  `merchants` holds 40,000 synthetic medical practices, at least one in
+  every populated zip code (600 of them Aspen
   Dental locations, named "Aspen Dental - {city}"), and every `payments` row
   links to one through `merchant_id`, copying its `zipcode` / `state` /
   `state_name`.
@@ -126,8 +137,8 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
 - **API side**: the backend also serves a read-only REST API
   (`/api/v1/...`, OpenAPI docs at `http://127.0.0.1:8000/docs`) from the
   same file, through a `mode=ro` SQLite connection. The Flet app reads
-  only the API; its state outlines ship with it
-  (`frontend/app/assets/geo/us_states.json`, from
+  only the API; its state and zip-code outlines ship with it
+  (`frontend/app/assets/geo/us_states.json` and `us_zips.json.gz`, from
   `backend/tools/export_map_geometry.py`).
 
 The project runs on Python 3.15 (`.python-version`). The Flet app's
@@ -147,7 +158,7 @@ cd ../tools
 uv run python load_state_boundaries.py
 uv run python load_zcta_boundaries.py
 uv run python init_reference_tables.py
-uv run python init_merchants.py --count 4000 --aspen 600 --seed 42
+uv run python init_merchants.py --count 40000 --aspen 600 --seed 42
 
 # 3. Insert one batch, then exit...
 cd ../app && uv run python main.py --once

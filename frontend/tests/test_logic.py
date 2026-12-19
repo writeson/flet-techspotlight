@@ -11,9 +11,17 @@ import pytest
 import app_state
 import colors
 import geometry
+import heatmap
 import settings
 from api_client import ApiClient, ApiError
-from models import Dashboard, Health
+from models import (
+    MIN_POPULATION,
+    Dashboard,
+    Health,
+    StateActivity,
+    ZipActivity,
+    per_capita_rate,
+)
 from refresh import Backoff, Refresher
 from stub_api import FIXTURES, load_fixture
 
@@ -24,13 +32,43 @@ def test_scale_spans_lowest_to_highest_step():
     scale = colors.ColorScale.from_values([0, 3, 40, 900])
     assert scale.step(3) == 1
     assert scale.step(900) == 9
-    assert scale.color(3) == colors.PALETTE[0] == "#313695"
-    assert scale.color(900) == colors.PALETTE[-1] == "#a50026"
+    assert scale.color(3) == colors.PALETTE[0] == "#ffffcc"
+    assert scale.color(900) == colors.PALETTE[-1] == "#800026"
     middle = scale.step(40)
     assert middle is not None and 1 < middle < 9
 
 
-def test_zero_is_gray_not_blue():
+def test_labels_use_the_more_readable_text_color():
+    # Black on the yellows and oranges, white on the three darkest reds.
+    white = [colors.needs_white_text(c) for c in colors.PALETTE]
+    assert white == [False] * 6 + [True] * 3
+    assert not colors.needs_white_text("#ffffff")
+    assert colors.needs_white_text("#000000")
+
+
+@pytest.mark.parametrize(("dark", "backdrop"), [(False, "#ffffff"), (True, "#000000")])
+def test_selected_state_is_a_plain_backdrop_under_its_zip_codes(dark, backdrop):
+    view = heatmap.HeatmapView(
+        geometry.load_states(), geometry.load_zips(), on_select=lambda _: None,
+        dark=dark,
+    )  # fmt: skip
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    view._show_zips_in_view()
+    assert view.showing_zips
+    # Zip codes without payments show the backdrop, not California's color.
+    assert view.fills["CA"] == backdrop
+    # Neighbors stay as they were (no data here, so their gray).
+    assert view.fills["NV"] == colors.no_data_color(dark)
+    # Deselected and zoomed out, California goes back to its own color.
+    view.set_selected(None)
+    view.camera = geometry.camera_for_bbox(geometry.CONTIGUOUS_US, *view.size)
+    view._show_zips_in_view()
+    assert view.fills["CA"] == colors.no_data_color(dark)
+
+
+def test_zero_is_gray_not_the_lowest_color():
     scale = colors.ColorScale.from_values([0, 5, 50])
     assert scale.step(0) is None
     assert scale.color(0) == colors.NO_DATA_LIGHT
@@ -62,6 +100,49 @@ def test_legend_units_follow_the_metric():
     assert colors.format_count(950) == "950"
 
 
+def test_per_capita_scale_caps_at_the_99th_percentile():
+    values = [float(v) for v in range(1, 201)] + [100_000.0]
+    scale = colors.ColorScale.from_values(values, colors.CAP_QUANTILE)
+    assert scale.low == 1 and scale.high == 199 and scale.capped
+    assert scale.step(100_000) == colors.STEPS  # above the cap: top color
+    uncapped = colors.ColorScale.from_values(values)
+    assert uncapped.high == 100_000 and not uncapped.capped
+    # Areas without a rate (None) are skipped, and colored gray.
+    assert colors.ColorScale.from_values([None, 5.0, 50.0]).low == 5
+    assert scale.color(None) == colors.NO_DATA_LIGHT
+
+
+def test_rate_formatting():
+    assert colors.format_rate(0.425) == "0.42"
+    assert colors.format_rate(4.25) == "4.2"
+    assert colors.format_rate(42.5) == "42"
+    assert colors.format_rate(4_250) == "4.2k"
+    # Volume rates are cents per 100k residents, shown in dollars.
+    assert colors.format_value(1_250_000, "volume", per_capita=True) == "$12.5k"
+    assert colors.format_range(1, 10, "count", per_capita=True) == (
+        "1.0 – 10 per 100k residents"
+    )
+
+
+# --- per capita --------------------------------------------------------------
+
+
+def test_per_capita_rates():
+    assert per_capita_rate(50, 1_000_000) == pytest.approx(5.0)
+    assert per_capita_rate(5, MIN_POPULATION - 1) is None  # too few residents
+    assert per_capita_rate(5, None) is None
+    ca = StateActivity("CA", count=3_950, sum_cents=1, population=39_500_000)
+    sd = StateActivity("SD", count=100, sum_cents=1, population=886_000)
+    # CA has 40× the payments but fewer per resident.
+    assert ca.value("count") > sd.value("count")
+    ca_rate = ca.measure("count", per_capita=True)
+    sd_rate = sd.measure("count", per_capita=True)
+    assert ca_rate is not None and sd_rate is not None
+    assert ca_rate < sd_rate
+    office = ZipActivity("10004", "NY", count=40, sum_cents=1, population=600)
+    assert office.measure("count", per_capita=True) is None
+
+
 # --- geometry ---------------------------------------------------------------
 
 
@@ -88,6 +169,56 @@ def test_asset_has_the_fifty_states_and_dc():
 def test_find_state_at(lon, lat, expected):
     shape = geometry.find_state_at(lon, lat)
     assert (shape.abbr if shape else None) == expected
+
+
+def test_zip_asset_has_the_merchant_zip_codes():
+    # With the default merchants, every populated ZCTA has one.
+    zips = geometry.load_zips()
+    assert len(zips) > 33_000
+    assert len({z.zip for z in zips}) == len(zips)
+    assert all(len(z.zip) == 5 and len(z.state) == 2 and z.polygons for z in zips)
+    # Shared borders are simplified once for both neighbors (no overlaps),
+    # which keeps more points than simplifying each zip code on its own.
+    assert geometry.ZIPS_ASSET_PATH.stat().st_size < 10 * 1024 * 1024
+    assert sum(len(r) for z in zips for r in z.polygons) < 350_000
+
+
+@pytest.mark.parametrize(
+    ("lon", "lat", "expected"),
+    [
+        (-73.9855, 40.758, "10036"),  # Times Square
+        (-122.4194, 37.7749, "94103"),  # San Francisco
+        (-104.99, 39.74, "80202"),  # Denver
+        (-90.0, 27.0, None),  # Gulf of Mexico
+        (-110.6, 44.6, "82190"),  # Yellowstone
+    ],
+)
+def test_find_zip_at(lon, lat, expected):
+    shape = geometry.find_zip_at(lon, lat)
+    assert (shape.zip if shape else None) == expected
+    index = geometry.ZipIndex(geometry.load_zips())
+    found = index.find(lon, lat)
+    assert (found.zip if found else None) == expected
+
+
+def test_bbox_for_camera_inverts_camera_for_bbox():
+    texas = (-106.6, 25.8, -93.5, 36.5)
+    lat, lon, zoom = geometry.camera_for_bbox(texas, 700, 600, padding=0)
+    west, south, east, north = geometry.bbox_for_camera(lat, lon, zoom, 700, 600)
+    # The tighter side fits exactly; the other has room to spare.
+    eps = 1e-6
+    assert west <= -106.6 + eps and east >= -93.5 - eps
+    assert south <= 25.8 + eps and north >= 36.5 - eps
+    assert south == pytest.approx(25.8) and north == pytest.approx(36.5)
+
+
+def test_zip_index_finds_the_zip_codes_in_view():
+    index = geometry.ZipIndex(geometry.load_zips())
+    manhattan = index.in_bbox((-74.02, 40.70, -73.93, 40.80))
+    codes = {z.zip for z in manhattan}
+    assert "10036" in codes and len(codes) < 200
+    assert all(z.bbox[0] <= -73.93 and z.bbox[2] >= -74.02 for z in manhattan)
+    assert index.in_bbox((-40.0, 30.0, -39.0, 31.0)) == []  # the Atlantic
 
 
 def test_camera_fits_a_bbox():
@@ -122,7 +253,11 @@ def test_dashboard_fixtures_parse(name):
     board = Dashboard.from_json(load_fixture(name))
     assert board.window in settings.WINDOWS
     assert len(board.timeseries) == 60
-    assert board.states and board.top_merchants
+    assert board.states and board.zips and board.top_merchants
+    assert all(s.population for s in board.states)
+    assert board.kpis.population
+    by_zip = board.activity_by_zip()
+    assert sum(z.count for z in by_zip.values()) == sum(s.count for s in board.states)
     assert board.kpis.count >= 0
 
 
