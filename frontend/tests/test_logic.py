@@ -1,0 +1,691 @@
+"""Unit tests for the modules that don't need Flet: no app host needed."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import httpx
+import pytest
+
+import app_state
+import colors
+import geometry
+import heatmap
+import settings
+from api_client import ApiClient, ApiError
+from models import (
+    MIN_POPULATION,
+    Dashboard,
+    Health,
+    StateActivity,
+    ZipActivity,
+    per_capita_rate,
+)
+from refresh import Backoff, Refresher
+from stub_api import FIXTURES, load_fixture
+
+# --- colors -----------------------------------------------------------------
+
+
+def test_scale_spans_lowest_to_highest_step():
+    scale = colors.ColorScale.from_values([0, 3, 40, 900])
+    assert scale.step(3) == 1
+    assert scale.step(900) == 9
+    assert scale.color(3) == colors.PALETTE[0] == "#ffffcc"
+    assert scale.color(900) == colors.PALETTE[-1] == "#800026"
+    middle = scale.step(40)
+    assert middle is not None and 1 < middle < 9
+
+
+def test_labels_use_the_more_readable_text_color():
+    # Black on the yellows and oranges, white on the three darkest reds.
+    white = [colors.needs_white_text(c) for c in colors.PALETTE]
+    assert white == [False] * 6 + [True] * 3
+    assert not colors.needs_white_text("#ffffff")
+    assert colors.needs_white_text("#000000")
+
+
+@pytest.mark.parametrize(("dark", "backdrop"), [(False, "#ffffff"), (True, "#000000")])
+def test_selected_state_is_a_plain_backdrop_under_its_zip_codes(dark, backdrop):
+    view = heatmap.HeatmapView(
+        geometry.load_states(), geometry.load_zips(), on_select=lambda _: None,
+        dark=dark,
+    )  # fmt: skip
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    view._show_zips_in_view()
+    assert view.showing_zips
+    # Zip codes without payments show the backdrop, not California's color.
+    assert view.fills["CA"] == backdrop
+    # Neighbors stay as they were (no data here, so their gray).
+    assert view.fills["NV"] == colors.no_data_color(dark)
+    # Deselected and zoomed out, California goes back to its own color.
+    view.set_selected(None)
+    view.camera = geometry.camera_for_bbox(geometry.CONTIGUOUS_US, *view.size)
+    view._show_zips_in_view()
+    assert view.fills["CA"] == colors.no_data_color(dark)
+
+
+def _map(*, on_view_change=None) -> heatmap.HeatmapView:
+    return heatmap.HeatmapView(
+        geometry.load_states(), geometry.load_zips(), on_select=lambda _: None,
+        on_view_change=on_view_change,
+    )  # fmt: skip
+
+
+def test_selected_state_draws_only_its_own_zip_codes():
+    view = _map()
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    view._show_zips_in_view()
+    states = {view.by_zip[code].state for code in view.visible_zips}
+    assert states == {"CA"} and len(view.visible_zips) > 1000
+    assert view.zip_states_needed == {"CA"}
+
+
+def test_zip_states_needed_follow_the_view():
+    view = _map()
+    assert view.zip_states_needed == frozenset()  # states view: no zip codes
+    # Zoomed in on Lake Tahoe, unselected: California's and Nevada's.
+    view.camera = (39.1, -120.0, 7.5)
+    view._show_zips_in_view()
+    assert view.showing_zips
+    assert view.zip_states_needed == {"CA", "NV"}
+
+
+def test_zip_colors_use_the_country_wide_scale_from_the_api():
+    board = Dashboard.from_json(load_fixture("dashboard_CA.json"))
+    assert board.zip_scales is not None
+    view = _map()
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    view.set_data(
+        board.activity_by_state(), "count", board.activity_by_zip(),
+        zip_scales=board.zip_scales,
+    )  # fmt: skip
+    span = board.zip_scales.count
+    assert (view.zip_scale.low, view.zip_scale.high) == (span.low, span.high)
+    # Not the range of the few California rows on hand.
+    assert span.high is not None and span.high > max(z.count for z in board.zips)
+    view.set_data(board.activity_by_state(), "volume", per_capita=True)
+    span = board.zip_scales.volume_per_capita
+    assert (view.zip_scale.low, view.zip_scale.high) == (span.low, span.high)
+
+
+def test_flush_sends_only_what_changed():
+    view = _map()
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    board = Dashboard.from_json(load_fixture("dashboard_CA.json"))
+    view.set_data(
+        board.activity_by_state(), "count", board.activity_by_zip(),
+        zip_scales=board.zip_scales,
+    )  # fmt: skip
+    sent: list = []
+
+    class Page:
+        def update(self, *controls):
+            sent.extend(controls)
+
+    page = Page()
+    view._page = lambda: page  # ty: ignore[invalid-assignment]
+    view.flush()  # first time: the zip layer and the rest that changed shape
+    assert view.zip_layer in sent and view.selection_layer in sent
+    sent.clear()
+    view.flush()
+    assert sent == []  # nothing changed since
+    # A refresh that changes one zip code's color sends just its markers.
+    code = next(c for c in view.visible_zips if c not in view.zip_activity)
+    rows = dict(view.zip_activity)
+    rows[code] = ZipActivity(code, "CA", count=1, sum_cents=100)
+    view.set_data(view.activity, "count", rows)
+    view.flush()
+    assert sent and all(isinstance(c, heatmap.fm.PolygonMarker) for c in sent)
+    assert {id(m) for m in sent} == {id(m) for m in view._zip_markers[code]}
+
+
+def test_zero_is_gray_not_the_lowest_color():
+    scale = colors.ColorScale.from_values([0, 5, 50])
+    assert scale.step(0) is None
+    assert scale.color(0) == colors.NO_DATA_LIGHT
+    assert scale.color(0, dark=True) == colors.NO_DATA_DARK
+
+
+def test_scale_is_logarithmic():
+    scale = colors.ColorScale.from_values([1, 1_000_000_000])
+    # Linear would put 1,000 in step 1; log puts it mid-scale.
+    assert scale.step(1_000) == 4
+    edges = scale.edges()
+    assert len(edges) == 10
+    assert edges[0] == pytest.approx(1) and edges[-1] == pytest.approx(1e9)
+
+
+def test_empty_and_single_value_scales():
+    empty = colors.ColorScale.from_values([0, 0])
+    assert empty.step(5) is None and empty.legend("count") == []
+    single = colors.ColorScale.from_values([7])
+    assert single.step(7) == 9
+
+
+def test_legend_units_follow_the_metric():
+    scale = colors.ColorScale.from_values([120, 40_000])
+    assert scale.legend("count")[0][1].endswith("payments")
+    assert scale.legend("volume")[0][1].startswith("$")
+    assert colors.format_count(128_430) == "128.4k"
+    assert colors.format_cents(652_000_000) == "$6.5M"
+    assert colors.format_count(950) == "950"
+
+
+def test_per_capita_scale_caps_at_the_99th_percentile():
+    values = [float(v) for v in range(1, 201)] + [100_000.0]
+    scale = colors.ColorScale.from_values(values, colors.CAP_QUANTILE)
+    assert scale.low == 1 and scale.high == 199 and scale.capped
+    assert scale.step(100_000) == colors.STEPS  # above the cap: top color
+    uncapped = colors.ColorScale.from_values(values)
+    assert uncapped.high == 100_000 and not uncapped.capped
+    # Areas without a rate (None) are skipped, and colored gray.
+    assert colors.ColorScale.from_values([None, 5.0, 50.0]).low == 5
+    assert scale.color(None) == colors.NO_DATA_LIGHT
+
+
+def test_rate_formatting():
+    assert colors.format_rate(0.425) == "0.42"
+    assert colors.format_rate(0) == "0"
+    assert colors.format_rate(4.25) == "4.2"
+    assert colors.format_rate(42.5) == "42"
+    assert colors.format_rate(4_250) == "4.2k"
+    # Volume rates are cents per 100k residents, shown in dollars.
+    assert colors.format_value(1_250_000, "volume", per_capita=True) == "$12.5k"
+    assert colors.format_range(1, 10, "count", per_capita=True) == (
+        "1.0 – 10 per 100k residents"
+    )
+
+
+# --- per capita --------------------------------------------------------------
+
+
+def test_per_capita_rates():
+    assert per_capita_rate(50, 1_000_000) == pytest.approx(5.0)
+    assert per_capita_rate(5, MIN_POPULATION - 1) is None  # too few residents
+    assert per_capita_rate(5, None) is None
+    ca = StateActivity("CA", count=3_950, sum_cents=1, population=39_500_000)
+    sd = StateActivity("SD", count=100, sum_cents=1, population=886_000)
+    # CA has 40× the payments but fewer per resident.
+    assert ca.value("count") > sd.value("count")
+    ca_rate = ca.measure("count", per_capita=True)
+    sd_rate = sd.measure("count", per_capita=True)
+    assert ca_rate is not None and sd_rate is not None
+    assert ca_rate < sd_rate
+    office = ZipActivity("10004", "NY", count=40, sum_cents=1, population=600)
+    assert office.measure("count", per_capita=True) is None
+
+
+# --- geometry ---------------------------------------------------------------
+
+
+def test_asset_has_the_fifty_states_and_dc():
+    shapes = geometry.load_states()
+    assert len(shapes) == 51
+    assert {"DC", "AK", "HI"} <= {s.abbr for s in shapes}
+    assert geometry.ASSET_PATH.stat().st_size < 400 * 1024
+
+
+@pytest.mark.parametrize(
+    ("lon", "lat", "expected"),
+    [
+        (-82.99, 39.96, "OH"),  # Columbus
+        (-118.24, 34.05, "CA"),  # Los Angeles
+        (-73.97, 40.78, "NY"),  # Manhattan
+        (-157.86, 21.31, "HI"),  # Honolulu
+        (-149.90, 61.22, "AK"),  # Anchorage
+        (-77.04, 38.90, "DC"),
+        (-90.0, 27.0, None),  # Gulf of Mexico
+        (-100.0, 55.0, None),  # Canada
+    ],
+)
+def test_find_state_at(lon, lat, expected):
+    shape = geometry.find_state_at(lon, lat)
+    assert (shape.abbr if shape else None) == expected
+
+
+def test_zip_asset_has_the_merchant_zip_codes():
+    # With the default merchants, every populated ZCTA has one.
+    zips = geometry.load_zips()
+    assert len(zips) > 33_000
+    assert len({z.zip for z in zips}) == len(zips)
+    assert all(len(z.zip) == 5 and len(z.state) == 2 and z.polygons for z in zips)
+    # Shared borders are simplified once for both neighbors (no overlaps),
+    # which keeps more points than simplifying each zip code on its own.
+    assert geometry.ZIPS_ASSET_PATH.stat().st_size < 10 * 1024 * 1024
+    assert sum(len(r) for z in zips for r in z.polygons) < 350_000
+
+
+@pytest.mark.parametrize(
+    ("lon", "lat", "expected"),
+    [
+        (-73.9855, 40.758, "10036"),  # Times Square
+        (-122.4194, 37.7749, "94103"),  # San Francisco
+        (-104.99, 39.74, "80202"),  # Denver
+        (-90.0, 27.0, None),  # Gulf of Mexico
+        (-110.6, 44.6, "82190"),  # Yellowstone
+    ],
+)
+def test_find_zip_at(lon, lat, expected):
+    shape = geometry.find_zip_at(lon, lat)
+    assert (shape.zip if shape else None) == expected
+    index = geometry.ZipIndex(geometry.load_zips())
+    found = index.find(lon, lat)
+    assert (found.zip if found else None) == expected
+
+
+def test_bbox_for_camera_inverts_camera_for_bbox():
+    texas = (-106.6, 25.8, -93.5, 36.5)
+    lat, lon, zoom = geometry.camera_for_bbox(texas, 700, 600, padding=0)
+    west, south, east, north = geometry.bbox_for_camera(lat, lon, zoom, 700, 600)
+    # The tighter side fits exactly; the other has room to spare.
+    eps = 1e-6
+    assert west <= -106.6 + eps and east >= -93.5 - eps
+    assert south <= 25.8 + eps and north >= 36.5 - eps
+    assert south == pytest.approx(25.8) and north == pytest.approx(36.5)
+
+
+def test_zip_index_finds_the_zip_codes_in_view():
+    index = geometry.ZipIndex(geometry.load_zips())
+    manhattan = index.in_bbox((-74.02, 40.70, -73.93, 40.80))
+    codes = {z.zip for z in manhattan}
+    assert "10036" in codes and len(codes) < 200
+    assert all(z.bbox[0] <= -73.93 and z.bbox[2] >= -74.02 for z in manhattan)
+    assert index.in_bbox((-40.0, 30.0, -39.0, 31.0)) == []  # the Atlantic
+
+
+def test_camera_fits_a_bbox():
+    lat, lon, zoom = geometry.camera_for_bbox(geometry.CONTIGUOUS_US, 900, 600)
+    assert lon == pytest.approx(-95.85)
+    assert 30 < lat < 45
+    assert 3.5 < zoom < 5
+    # A small state zooms in further; a tiny window zooms out.
+    assert geometry.camera_for_bbox((-71.9, 41.1, -71.1, 42.0), 900, 600)[2] > zoom
+    assert geometry.camera_for_bbox(geometry.CONTIGUOUS_US, 300, 200)[2] < zoom
+
+
+# --- settings ---------------------------------------------------------------
+
+
+def test_api_address_per_platform():
+    assert settings.api_base_url("android", env={}) == "http://10.0.2.2:8000"
+    assert settings.api_base_url("ios", env={}) == "http://127.0.0.1:8000"
+    assert settings.api_base_url("macos", env={}) == "http://127.0.0.1:8000"
+    assert settings.api_base_url(None, env={}) == "http://127.0.0.1:8000"
+    override = {"HEATMAP_API_URL": "http://127.0.0.1:9999/"}
+    assert settings.api_base_url("android", env=override) == "http://127.0.0.1:9999"
+
+
+# --- models and the API client ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name", ["dashboard.json", "dashboard_CA.json", "dashboard_volume_1h.json"]
+)
+def test_dashboard_fixtures_parse(name):
+    board = Dashboard.from_json(load_fixture(name))
+    assert board.window in settings.WINDOWS
+    assert len(board.timeseries) == 60
+    assert board.states and board.top_merchants
+    assert all(s.population for s in board.states)
+    assert board.kpis.population
+    # Zip codes only for the states asked for (zip_states): CA's fixture
+    # asks for California's, the others for none.
+    assert {z.state for z in board.zips} == ({"CA"} if board.state == "CA" else set())
+    by_state = board.activity_by_state()
+    if board.state == "CA":
+        assert sum(z.count for z in board.zips) == by_state["CA"].count
+    # The zip scales cover the whole country, whatever came with them.
+    scales = board.zip_scales
+    assert scales is not None
+    assert scales.count.low is not None and scales.count.high is not None
+    assert scales.get("volume", True) is scales.volume_per_capita
+    assert board.kpis.count >= 0
+
+
+def test_health_fixture_parses():
+    health = Health.from_json(load_fixture("health.json"))
+    assert health.status == "ok" and health.merchants > 0
+
+
+def _client(handler) -> ApiClient:
+    return ApiClient("http://api.test", transport=httpx.MockTransport(handler))
+
+
+def test_client_sends_filters_and_parses():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["params"] = dict(request.url.params)
+        return httpx.Response(200, json=load_fixture("dashboard_CA.json"))
+
+    async def go():
+        client = _client(handler)
+        try:
+            return await client.dashboard(
+                window=900, state="CA", metric="count", zip_states=("NV", "CA")
+            )
+        finally:
+            await client.aclose()
+
+    board = asyncio.run(go())
+    assert seen["path"] == "/api/v1/dashboard"
+    assert seen["params"] == {
+        "window": "900",
+        "state": "CA",
+        "metric": "count",
+        "top": "10",
+        "zip_states": "CA,NV",
+    }
+    assert board.state == "CA"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(500, text="boom"),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"as_of": 1}),
+    ],
+)
+def test_client_errors_become_api_errors(response):
+    async def go():
+        client = _client(lambda _request: response)
+        try:
+            await client.dashboard(window=900)
+        finally:
+            await client.aclose()
+
+    with pytest.raises(ApiError):
+        asyncio.run(go())
+
+
+def test_client_reports_an_unreachable_server():
+    def handler(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    async def go():
+        client = _client(handler)
+        try:
+            await client.health()
+        finally:
+            await client.aclose()
+
+    with pytest.raises(ApiError, match="can't reach"):
+        asyncio.run(go())
+
+
+def test_fixtures_are_real_api_json():
+    """The fixtures come from the backend test; check they weren't hand-edited."""
+    for path in FIXTURES.glob("*.json"):
+        text = path.read_text()
+        assert text == json.dumps(json.loads(text), indent=2, sort_keys=True) + "\n"
+
+
+# --- refresh loop -------------------------------------------------------------
+
+
+def test_backoff_doubles_to_a_cap_and_resets():
+    backoff = Backoff()
+    assert [backoff.next() for _ in range(6)] == [5, 10, 20, 40, 60, 60]
+    backoff.reset()
+    assert backoff.next() == 5
+
+
+def test_refresher_backs_off_then_recovers():
+    results = [False, False, True, True]
+    calls: list[float] = []
+
+    async def refresh() -> bool:
+        calls.append(asyncio.get_running_loop().time())
+        return results.pop(0) if results else True
+
+    async def go():
+        refresher = Refresher(
+            refresh, interval=0.2, backoff=Backoff(first=0.02, maximum=0.04)
+        )
+        task = asyncio.create_task(refresher.run())
+        await asyncio.sleep(0.15)
+        task.cancel()
+        return refresher
+
+    refresher = asyncio.run(go())
+    # Fail, retry after 0.02 s, fail, retry after 0.04 s, succeed, then wait
+    # the full 0.2 s interval: three calls in 0.15 s.
+    assert len(calls) == 3
+    assert calls[1] - calls[0] == pytest.approx(0.02, abs=0.015)
+    assert calls[2] - calls[1] == pytest.approx(0.04, abs=0.015)
+    assert refresher.backoff.next() == 0.02  # reset by the success
+
+
+def test_wake_refreshes_now_but_never_overlaps():
+    running = 0
+    overlaps = 0
+    calls = 0
+
+    async def refresh() -> bool:
+        nonlocal running, overlaps, calls
+        calls += 1
+        running += 1
+        overlaps += running > 1
+        await asyncio.sleep(0.03)
+        running -= 1
+        return True
+
+    async def go():
+        refresher = Refresher(refresh, interval=60)
+        task = asyncio.create_task(refresher.run())
+        await asyncio.sleep(0.01)  # first refresh in flight
+        for _ in range(5):
+            refresher.wake()  # a burst of filter changes
+        await asyncio.sleep(0.1)
+        task.cancel()
+
+    asyncio.run(go())
+    assert overlaps == 0
+    assert calls == 2  # the first, plus one for the whole burst
+
+
+def test_paused_refresher_waits_for_resume():
+    calls = 0
+
+    async def refresh() -> bool:
+        nonlocal calls
+        calls += 1
+        return True
+
+    async def go():
+        refresher = Refresher(refresh, interval=0.01)
+        refresher.pause()
+        task = asyncio.create_task(refresher.run())
+        await asyncio.sleep(0.05)
+        paused_calls = calls
+        refresher.resume()
+        await asyncio.sleep(0.005)
+        task.cancel()
+        return paused_calls
+
+    assert asyncio.run(go()) == 0
+    assert calls >= 1
+
+
+# --- status line ----------------------------------------------------------------
+
+
+def test_status_text():
+    board = Dashboard.from_json(load_fixture("dashboard.json"))
+    state = app_state.AppState()
+    assert app_state.status_text(state) == "Connecting…"
+    state.online = False
+    assert app_state.status_text(state) == "Offline · retrying"
+    state.online, state.dashboard, state.last_success = True, board, board.as_of
+    assert app_state.status_text(state).startswith("Live · updated ")
+    state.paused = True
+    assert app_state.status_text(state).startswith("Paused")
+    state.paused, state.online = False, False
+    assert app_state.status_text(state).startswith("Offline · last updated ")
+    state.online = True
+    stale = load_fixture("dashboard.json") | {
+        "latest_payment_at": int(board.as_of) - 120
+    }
+    state.dashboard = Dashboard.from_json(stale)
+    assert app_state.status_text(state).startswith("Generator stopped")
+
+
+def test_camera_chips_move_to_the_top_on_narrow_maps():
+    view = _map()
+    view.size = (390.0, 420.0)  # a phone in portrait
+    view._place_jumps()
+    assert (view.jumps.top, view.jumps.bottom) == (12, None)
+    view.size = (1000.0, 700.0)
+    view._place_jumps()
+    assert (view.jumps.top, view.jumps.bottom) == (None, 12)
+
+
+# --- zip-code distribution popup ----------------------------------------------
+
+
+def test_summary_and_histogram():
+    import stats
+
+    values = [0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 4.0, 22.0]
+    summary = stats.summarize(values)
+    assert summary is not None
+    assert (summary.count, summary.minimum, summary.maximum) == (10, 0, 22)
+    assert summary.mean == pytest.approx(4.0)
+    assert summary.median == 2.0
+    assert summary.std == pytest.approx(
+        37.2**0.5
+    )  # population: sum of squares 372 / 10
+    bins = stats.histogram(values, bins=11)
+    assert [b.count for b in bins] == [3, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1]
+    assert (bins[0].low, bins[-1].high) == (0, pytest.approx(22))
+    assert stats.summarize([]) is None and stats.histogram([]) == []
+    # All the same: one bin, no curve.
+    same = stats.summarize([5.0, 5.0])
+    assert same is not None and stats.histogram([5.0, 5.0])[0].count == 2
+    assert stats.normal_curve(same, 5, 6, 1) == []
+
+
+def test_normal_curve_is_scaled_to_the_histogram():
+    import stats
+
+    summary = stats.Summary(count=100, minimum=0, maximum=20, mean=10, median=10, std=2)
+    curve = stats.normal_curve(summary, 0, 20, bin_width=1)
+    assert len(curve) == stats.CURVE_POINTS
+    peak_x, peak_y = max(curve, key=lambda p: p[1])
+    assert peak_x == pytest.approx(10)
+    # 100 values in bins 1 wide: about 100 / (2 * sqrt(2 pi)) at the mean.
+    assert peak_y == pytest.approx(19.947, abs=1e-3)
+    # The area under it is about the number of values.
+    step = 20 / (stats.CURVE_POINTS - 1)
+    assert sum(y for _, y in curve) * step == pytest.approx(100, rel=0.01)
+
+
+def test_zip_values_count_quiet_zip_codes_as_zero_but_dont_rate_them():
+    import stats
+
+    rows = {
+        "10001": ZipActivity("10001", "NY", count=4, sum_cents=800, population=20_000),
+        "10002": ZipActivity("10002", "NY", count=2, sum_cents=100, population=10),
+    }
+    codes = ["10001", "10002", "10003"]
+    assert stats.zip_values(codes, rows, "count", False) == [4, 2, 0]
+    assert stats.zip_values(codes, rows, "volume", False) == [800, 100, 0]
+    # 10002 has too few residents, 10003 no row (no population): unrated.
+    assert stats.zip_values(codes, rows, "count", True) == [per_capita_rate(4, 20_000)]
+
+
+def test_zip_stats_popup_describes_the_tapped_zip_codes_state():
+    from zip_stats import ZipStatsSheet
+
+    view = _map()
+    board = Dashboard.from_json(load_fixture("dashboard_CA.json"))
+    rows = board.activity_by_zip()
+    code = next(iter(rows))
+    sheet = ZipStatsSheet()
+    assert not sheet.is_open
+    codes = view.zips_by_state["CA"]
+    sheet.show(
+        zip_code=code, state="CA", state_name="California",
+        city=view.by_zip[code].city, codes=codes, rows=rows,
+        metric="count", per_capita=False,
+    )  # fmt: skip
+    assert sheet.is_open and (sheet.state, sheet.zip) == ("CA", code)
+    assert sheet.title.value == "Payments per zip code · California"
+    assert sheet.subtitle.value is not None
+    assert sheet.subtitle.value.startswith(f"{code} · ")
+    numbers = {c.controls[0].value: c.controls[1].value for c in sheet.numbers.controls}
+    assert numbers["Zip codes"] == f"{len(codes):,}"
+    assert numbers["Min"] == "0"  # most zip codes have no payments in a fixture
+    # Histogram, normal curve, mean, this zip code.
+    assert len(sheet.chart.data_series) == 4
+    # A state without data: no numbers, a message instead of the chart.
+    sheet.show(
+        zip_code=code, state="CA", state_name="California", city="X",
+        codes=[], rows={}, metric="volume", per_capita=True,
+    )  # fmt: skip
+    assert sheet.empty.visible and not sheet.chart.visible
+    assert sheet.numbers.controls == []
+
+
+def test_tapping_a_drawn_zip_code_opens_its_popup_not_a_selection():
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    tapped: list[str] = []
+    selected: list[str | None] = []
+    view = heatmap.HeatmapView(
+        geometry.load_states(), geometry.load_zips(),
+        on_select=selected.append, on_zip_tap=tapped.append,
+    )  # fmt: skip
+    view.camera = (39.1, -120.0, 7.5)  # Lake Tahoe: zip codes drawn
+    view._show_zips_in_view()
+    lon, lat = next(
+        (x / 100, y / 100)
+        for x in range(-12100, -11900, 7)
+        for y in range(3850, 3950, 7)
+        if (view._hit(x / 100, y / 100) or ("",))[0] == "zip"
+    )
+
+    def tap(lon: float, lat: float) -> None:
+        coordinates = SimpleNamespace(longitude=lon, latitude=lat)
+        view._tap(cast(Any, SimpleNamespace(coordinates=coordinates)))
+
+    tap(lon, lat)
+    hit = view._hit(lon, lat)
+    assert hit is not None and hit[0] == "zip" and tapped == [hit[1]]
+    assert selected == []
+    # Zoomed out, the same tap selects the state.
+    view.camera = geometry.camera_for_bbox(geometry.CONTIGUOUS_US, *view.size)
+    view._show_zips_in_view()
+    tap(lon, lat)
+    assert len(tapped) == 1 and selected == [view.by_zip[tapped[0]].state]
+
+
+def test_axis_ticks_are_round_multiples_from_zero_past_the_top():
+    from stats import MAX_TICKS, axis_ticks
+
+    assert axis_ticks(424) == (100, [0, 100, 200, 300, 400, 500])
+    assert axis_ticks(569) == (200, [0, 200, 400, 600])
+    assert axis_ticks(102.6) == (25, [0, 25, 50, 75, 100, 125])
+    assert axis_ticks(0.3) == (0.1, [0, 0.1, 0.2, 0.3])  # no float noise
+    assert axis_ticks(0) == (1, [0, 1])
+    # Counts: whole-number steps only.
+    assert axis_ticks(0.3, whole=True) == (1, [0, 1])
+    assert axis_ticks(9, whole=True) == (2, [0, 2, 4, 6, 8, 10])
+    for top in (1, 3, 7.5, 99, 1234, 25_800 * 1.1, 5e9):
+        step, ticks = axis_ticks(top)
+        assert ticks[0] == 0 and ticks[-2] < top <= ticks[-1]
+        assert len(ticks) - 1 <= MAX_TICKS
+        assert all(t == pytest.approx(i * step) for i, t in enumerate(ticks))

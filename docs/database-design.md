@@ -27,8 +27,11 @@ There are two parts to the system:
 
 ``merchants`` holds the synthetic medical practices that receive payments,
 generated once by ``backend/tools/init_merchants.py`` with
-[Faker](https://pypi.org/project/Faker/) (4000 by default, repeatable for a
-given ``--seed``):
+[Faker](https://pypi.org/project/Faker/) (40,000 by default, repeatable for a
+given ``--seed``). One independent practice goes in every populated ZCTA
+(about 33,500) so every zip code can have payments; ZCTAs without a city
+name borrow the nearest one in their state. ``--no-every-zcta`` restores
+purely weighted placement.
 
 1. Columns: ``id``, ``name`` (unique), ``brand`` (``"Aspen Dental"`` for chain
    locations, NULL for independents), ``specialty`` (dental, pediatrics,
@@ -126,11 +129,14 @@ models in ``shared/src/heatmap_shared/models.py`` describe it, and
    model, so the boundary loaders create them.
 3. Revisions: ``0001`` baseline (the schema from before Alembic), ``0002``
    ``zcta_density``, ``0003`` ``merchants``, ``0004`` ``payments.merchant_id``
-   and ``v_payments_merchant`` (deletes payments that have no merchant).
+   and ``v_payments_merchant`` (deletes payments that have no merchant),
+   ``0005`` the covering index ``idx_payments_window`` on ``payments
+   (created_at, state, amount_cents, merchant_id)`` for the API's
+   time-window aggregates, replacing ``idx_payments_created_at``.
 4. SQLite can't alter constraints in place, so migrations run in batch mode
    (rebuild the table), with ``PRAGMA legacy_alter_table=ON`` so the rebuild
    doesn't trip over SpatiaLite's triggers.
-5. The generator and the loaders check ``alembic_version`` against
+5. The generator, the API and the loaders check ``alembic_version`` against
    ``SCHEMA_HEAD`` (``heatmap_shared/schema.py``) at startup and refuse to
    run against any other revision.
 
@@ -154,17 +160,21 @@ The backend application runs continuously to populate the the payments table wit
 The repository is a uv workspace of six member projects and one shared root
 `uv.lock`:
 
-- `backend/app` — the generator described above
+- `backend/app` — the generator described above, plus the read-only REST
+  API the Flet app polls (`/api/v1`, see
+  `docs/frontend-implementation-plan.md`)
 - `backend/migrations` — the Alembic migrations
 - `backend/tools` — census reference-data loaders, the merchant generator
   and the data verifier
-- `backend/tests` — pytest suite for the generator, merchants and migrations
-- `frontend/app` — the Flet application
+- `backend/tests` — pytest suite for the generator, the API, merchants and
+  migrations
+- `frontend/app` — the Flet application (reads only the API, never the
+  database)
 - `frontend/tests` — the Flet application's pytest suite
 - `shared` — the `heatmap-shared` package: database location resolution
   (`HEATMAP_DATA_DB` override), the SQLModel table models, the schema-version
-  check and SpatiaLite extension loading, shared by the backend members. The frontend keeps its own copy of this logic in
-  `frontend/app/database.py`: flet's packaging pip-installs
+  check and SpatiaLite extension loading, shared by the backend members. The
+  frontend doesn't use it: flet's packaging pip-installs
   `[project].dependencies` and cannot resolve workspace path dependencies
 
 See `README.md` ("Project layout" and "Heatmap data") for the commands to

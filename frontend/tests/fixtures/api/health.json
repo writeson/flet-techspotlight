@@ -1,0 +1,18 @@
+{
+  "as_of": 1800000000.0,
+  "generator": {
+    "batches": 0,
+    "consecutive_errors": 0,
+    "enabled": false,
+    "interval_seconds": null,
+    "last_batch_at": null,
+    "last_batch_size": null,
+    "last_error": null,
+    "payments": 0,
+    "running": false
+  },
+  "latest_payment_at": 1800000000,
+  "merchants": 200,
+  "schema_revision": "0005",
+  "status": "ok"
+}

@@ -1,0 +1,496 @@
+{
+  "as_of": 1800000000.0,
+  "kpis": {
+    "count": 229,
+    "per_second": 0.2544444444444444,
+    "population": 217000,
+    "sum_cents": 941061
+  },
+  "latest_payment_at": 1800000000,
+  "metric": "count",
+  "state": "CA",
+  "states": [
+    {
+      "count": 850,
+      "population": 242000,
+      "state": "NY",
+      "sum_cents": 3609327
+    },
+    {
+      "count": 229,
+      "population": 217000,
+      "state": "CA",
+      "sum_cents": 941061
+    },
+    {
+      "count": 2,
+      "population": 62300,
+      "state": "WY",
+      "sum_cents": 5105
+    }
+  ],
+  "timeseries": [
+    {
+      "count": 12,
+      "minute": 1799996460,
+      "sum_cents": 51888
+    },
+    {
+      "count": 9,
+      "minute": 1799996520,
+      "sum_cents": 33860
+    },
+    {
+      "count": 12,
+      "minute": 1799996580,
+      "sum_cents": 30246
+    },
+    {
+      "count": 12,
+      "minute": 1799996640,
+      "sum_cents": 46589
+    },
+    {
+      "count": 21,
+      "minute": 1799996700,
+      "sum_cents": 64557
+    },
+    {
+      "count": 15,
+      "minute": 1799996760,
+      "sum_cents": 40865
+    },
+    {
+      "count": 13,
+      "minute": 1799996820,
+      "sum_cents": 76472
+    },
+    {
+      "count": 9,
+      "minute": 1799996880,
+      "sum_cents": 30325
+    },
+    {
+      "count": 18,
+      "minute": 1799996940,
+      "sum_cents": 50130
+    },
+    {
+      "count": 12,
+      "minute": 1799997000,
+      "sum_cents": 44422
+    },
+    {
+      "count": 17,
+      "minute": 1799997060,
+      "sum_cents": 71257
+    },
+    {
+      "count": 15,
+      "minute": 1799997120,
+      "sum_cents": 67256
+    },
+    {
+      "count": 14,
+      "minute": 1799997180,
+      "sum_cents": 39040
+    },
+    {
+      "count": 16,
+      "minute": 1799997240,
+      "sum_cents": 63110
+    },
+    {
+      "count": 17,
+      "minute": 1799997300,
+      "sum_cents": 54928
+    },
+    {
+      "count": 17,
+      "minute": 1799997360,
+      "sum_cents": 59446
+    },
+    {
+      "count": 10,
+      "minute": 1799997420,
+      "sum_cents": 39063
+    },
+    {
+      "count": 21,
+      "minute": 1799997480,
+      "sum_cents": 80345
+    },
+    {
+      "count": 12,
+      "minute": 1799997540,
+      "sum_cents": 44636
+    },
+    {
+      "count": 16,
+      "minute": 1799997600,
+      "sum_cents": 45775
+    },
+    {
+      "count": 11,
+      "minute": 1799997660,
+      "sum_cents": 58805
+    },
+    {
+      "count": 15,
+      "minute": 1799997720,
+      "sum_cents": 50175
+    },
+    {
+      "count": 12,
+      "minute": 1799997780,
+      "sum_cents": 37388
+    },
+    {
+      "count": 13,
+      "minute": 1799997840,
+      "sum_cents": 40717
+    },
+    {
+      "count": 18,
+      "minute": 1799997900,
+      "sum_cents": 55932
+    },
+    {
+      "count": 13,
+      "minute": 1799997960,
+      "sum_cents": 32076
+    },
+    {
+      "count": 11,
+      "minute": 1799998020,
+      "sum_cents": 32069
+    },
+    {
+      "count": 20,
+      "minute": 1799998080,
+      "sum_cents": 58619
+    },
+    {
+      "count": 13,
+      "minute": 1799998140,
+      "sum_cents": 32730
+    },
+    {
+      "count": 17,
+      "minute": 1799998200,
+      "sum_cents": 71577
+    },
+    {
+      "count": 14,
+      "minute": 1799998260,
+      "sum_cents": 44805
+    },
+    {
+      "count": 16,
+      "minute": 1799998320,
+      "sum_cents": 44114
+    },
+    {
+      "count": 11,
+      "minute": 1799998380,
+      "sum_cents": 43005
+    },
+    {
+      "count": 15,
+      "minute": 1799998440,
+      "sum_cents": 237291
+    },
+    {
+      "count": 12,
+      "minute": 1799998500,
+      "sum_cents": 43346
+    },
+    {
+      "count": 14,
+      "minute": 1799998560,
+      "sum_cents": 50209
+    },
+    {
+      "count": 16,
+      "minute": 1799998620,
+      "sum_cents": 57257
+    },
+    {
+      "count": 15,
+      "minute": 1799998680,
+      "sum_cents": 50592
+    },
+    {
+      "count": 12,
+      "minute": 1799998740,
+      "sum_cents": 35259
+    },
+    {
+      "count": 14,
+      "minute": 1799998800,
+      "sum_cents": 278668
+    },
+    {
+      "count": 17,
+      "minute": 1799998860,
+      "sum_cents": 50090
+    },
+    {
+      "count": 26,
+      "minute": 1799998920,
+      "sum_cents": 261391
+    },
+    {
+      "count": 11,
+      "minute": 1799998980,
+      "sum_cents": 30880
+    },
+    {
+      "count": 18,
+      "minute": 1799999040,
+      "sum_cents": 52115
+    },
+    {
+      "count": 14,
+      "minute": 1799999100,
+      "sum_cents": 37413
+    },
+    {
+      "count": 16,
+      "minute": 1799999160,
+      "sum_cents": 55983
+    },
+    {
+      "count": 13,
+      "minute": 1799999220,
+      "sum_cents": 34050
+    },
+    {
+      "count": 15,
+      "minute": 1799999280,
+      "sum_cents": 42442
+    },
+    {
+      "count": 8,
+      "minute": 1799999340,
+      "sum_cents": 85549
+    },
+    {
+      "count": 16,
+      "minute": 1799999400,
+      "sum_cents": 125330
+    },
+    {
+      "count": 17,
+      "minute": 1799999460,
+      "sum_cents": 64374
+    },
+    {
+      "count": 17,
+      "minute": 1799999520,
+      "sum_cents": 50146
+    },
+    {
+      "count": 18,
+      "minute": 1799999580,
+      "sum_cents": 50626
+    },
+    {
+      "count": 11,
+      "minute": 1799999640,
+      "sum_cents": 49660
+    },
+    {
+      "count": 14,
+      "minute": 1799999700,
+      "sum_cents": 40832
+    },
+    {
+      "count": 22,
+      "minute": 1799999760,
+      "sum_cents": 66562
+    },
+    {
+      "count": 12,
+      "minute": 1799999820,
+      "sum_cents": 112294
+    },
+    {
+      "count": 18,
+      "minute": 1799999880,
+      "sum_cents": 62260
+    },
+    {
+      "count": 18,
+      "minute": 1799999940,
+      "sum_cents": 63540
+    },
+    {
+      "count": 0,
+      "minute": 1800000000,
+      "sum_cents": 0
+    }
+  ],
+  "top_merchants": [
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 34,
+      "id": 166,
+      "name": "Harbor Immediate Care",
+      "specialty": "urgent care",
+      "state": "CA",
+      "sum_cents": 92103
+    },
+    {
+      "brand": "Aspen Dental",
+      "city": "San Francisco",
+      "count": 10,
+      "id": 2,
+      "name": "Aspen Dental - San Francisco 94110",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 103479
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 8,
+      "id": 61,
+      "name": "Torres Family Dentistry",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 26406
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 8,
+      "id": 76,
+      "name": "Valley Immediate Care",
+      "specialty": "urgent care",
+      "state": "CA",
+      "sum_cents": 24080
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 8,
+      "id": 130,
+      "name": "San Francisco Family Medicine",
+      "specialty": "family medicine",
+      "state": "CA",
+      "sum_cents": 78916
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 8,
+      "id": 177,
+      "name": "Brookside Vision Center",
+      "specialty": "optometry",
+      "state": "CA",
+      "sum_cents": 23579
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 7,
+      "id": 161,
+      "name": "Reyes Family Dentistry",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 23087
+    },
+    {
+      "brand": null,
+      "city": "Los Angeles",
+      "count": 6,
+      "id": 82,
+      "name": "Modern Smiles Dental",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 17829
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 6,
+      "id": 174,
+      "name": "Happy Smiles Dental",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 28679
+    },
+    {
+      "brand": "Aspen Dental",
+      "city": "San Francisco",
+      "count": 5,
+      "id": 1,
+      "name": "Aspen Dental - San Francisco",
+      "specialty": "dental",
+      "state": "CA",
+      "sum_cents": 10057
+    }
+  ],
+  "window": 900,
+  "zip_scales": {
+    "count": {
+      "capped": false,
+      "high": 448.0,
+      "low": 1.0
+    },
+    "count_per_capita": {
+      "capped": false,
+      "high": 700.0,
+      "low": 2.5
+    },
+    "volume": {
+      "capped": false,
+      "high": 1711453.0,
+      "low": 1889.0
+    },
+    "volume_per_capita": {
+      "capped": false,
+      "high": 2654884.375,
+      "low": 6296.666666666667
+    }
+  },
+  "zips": [
+    {
+      "count": 172,
+      "population": 68000,
+      "state": "CA",
+      "sum_cents": 762642,
+      "zipcode": "94110"
+    },
+    {
+      "count": 34,
+      "population": 57000,
+      "state": "CA",
+      "sum_cents": 115762,
+      "zipcode": "90001"
+    },
+    {
+      "count": 20,
+      "population": 30000,
+      "state": "CA",
+      "sum_cents": 55865,
+      "zipcode": "94103"
+    },
+    {
+      "count": 2,
+      "population": 22000,
+      "state": "CA",
+      "sum_cents": 3160,
+      "zipcode": "93422"
+    },
+    {
+      "count": 1,
+      "population": 40000,
+      "state": "CA",
+      "sum_cents": 3632,
+      "zipcode": "95482"
+    }
+  ]
+}

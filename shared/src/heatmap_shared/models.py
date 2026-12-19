@@ -136,7 +136,10 @@ class Payment(SQLModel, table=True):
     __tablename__ = "payments"
     __table_args__ = (
         Index("idx_payments_zipcode", "zipcode"),
-        Index("idx_payments_created_at", "created_at"),
+        # Covers the API's time-window aggregates (migration 0005).
+        Index(
+            "idx_payments_window", "created_at", "state", "amount_cents", "merchant_id"
+        ),
         Index("idx_payments_merchant_id", "merchant_id"),
     )
 

@@ -22,7 +22,8 @@ Update `AGENTS.md`, not this file, when conventions change.
   - Run the backend (FastAPI + generator task): `cd backend/app && uv run python main.py`
     (`--once` inserts a single batch and exits).
   - Backend tests: `cd backend/tests && uv run pytest`
-  - UI tests (host mode): `cd frontend/tests && uv run flet test --tests-dir .`
+  - App tests (unit + device-mode UI tests against a stub API):
+    `cd frontend/tests && uv run flet test --tests-dir .`
   - Lint/format/type check: `uv run --project backend/tools pre-commit run --all-files`
   - Type check only: `uv run --project backend/tools ty check`
 - **Do not commit** `database/` (fully git-ignored: the live SQLite

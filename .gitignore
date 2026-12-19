@@ -18,10 +18,10 @@ env/
 .ruff_cache/
 .pytest_cache/
 
-# Flet — ignore all build output except the release APK (tracked via LFS)
+# Flet — all build output, APKs included (share builds as GitHub release
+# assets, not commits)
 .flet/
-frontend/app/build/*
-!frontend/app/build/apk/
+frontend/app/build/
 frontend/tests/build/
 
 # IDE
