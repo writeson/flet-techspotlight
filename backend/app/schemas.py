@@ -102,6 +102,29 @@ class ZipActivityResponse(BaseModel):
     )
 
 
+class ScaleRange(BaseModel):
+    """Where a map color scale starts and ends (log steps in between)."""
+
+    low: float | None = Field(description="Smallest nonzero value; null if none")
+    high: float | None = Field(
+        description="Largest value, or the 99th percentile for per-capita rates"
+    )
+    capped: bool = Field(description="True when high is below the largest value")
+
+
+class ZipScales(BaseModel):
+    """The zip-code color scales, over every zip code in the country.
+
+    The app colors zip codes on a country-wide scale but only receives the
+    rows for the states it draws, so the server works the ranges out.
+    """
+
+    count: ScaleRange
+    volume: ScaleRange
+    count_per_capita: ScaleRange = Field(description="Payments per 100k residents")
+    volume_per_capita: ScaleRange = Field(description="Cents per 100k residents")
+
+
 class Kpis(BaseModel):
     count: int
     sum_cents: int
@@ -168,8 +191,11 @@ class Dashboard(BaseModel):
         "regardless of the selected state (the map colors all of them)"
     )
     zips: list[ZipActivity] = Field(
-        description="Every zip code with payments in the window, busiest "
-        "first, regardless of the selected state (the map colors all of them)"
+        description="The zip codes with payments in the window in the "
+        "states named by zip_states (none when it is omitted), busiest first"
+    )
+    zip_scales: ZipScales = Field(
+        description="Color scale ranges over every zip code in the country"
     )
     kpis: Kpis = Field(description="Totals for the selected state, or the US")
     timeseries: list[MinutePoint] = Field(

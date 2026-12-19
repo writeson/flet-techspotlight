@@ -434,97 +434,27 @@
     }
   ],
   "window": 3600,
-  "zips": [
-    {
-      "count": 1896,
-      "population": 75000,
-      "state": "NY",
-      "sum_cents": 7308533,
-      "zipcode": "10002"
+  "zip_scales": {
+    "count": {
+      "capped": false,
+      "high": 1896.0,
+      "low": 1.0
     },
-    {
-      "count": 800,
-      "population": 32000,
-      "state": "NY",
-      "sum_cents": 3242637,
-      "zipcode": "10001"
+    "count_per_capita": {
+      "capped": false,
+      "high": 2528.0,
+      "low": 2.5
     },
-    {
-      "count": 708,
-      "population": 60000,
-      "state": "NY",
-      "sum_cents": 3284756,
-      "zipcode": "11201"
+    "volume": {
+      "capped": false,
+      "high": 7308533.0,
+      "low": 3632.0
     },
-    {
-      "count": 660,
-      "population": 68000,
-      "state": "CA",
-      "sum_cents": 2754827,
-      "zipcode": "94110"
-    },
-    {
-      "count": 120,
-      "population": 57000,
-      "state": "CA",
-      "sum_cents": 653881,
-      "zipcode": "90001"
-    },
-    {
-      "count": 99,
-      "population": 30000,
-      "state": "CA",
-      "sum_cents": 341678,
-      "zipcode": "94103"
-    },
-    {
-      "count": 18,
-      "population": 27000,
-      "state": "NY",
-      "sum_cents": 76912,
-      "zipcode": "12205"
-    },
-    {
-      "count": 8,
-      "population": 22000,
-      "state": "CA",
-      "sum_cents": 20465,
-      "zipcode": "93422"
-    },
-    {
-      "count": 4,
-      "population": 30000,
-      "state": "WY",
-      "sum_cents": 13992,
-      "zipcode": "82601"
-    },
-    {
-      "count": 3,
-      "population": 30000,
-      "state": "NY",
-      "sum_cents": 11180,
-      "zipcode": "14850"
-    },
-    {
-      "count": 3,
-      "population": 32000,
-      "state": "WY",
-      "sum_cents": 7070,
-      "zipcode": "82001"
-    },
-    {
-      "count": 1,
-      "population": 18000,
-      "state": "NY",
-      "sum_cents": 5531,
-      "zipcode": "13820"
-    },
-    {
-      "count": 1,
-      "population": 40000,
-      "state": "CA",
-      "sum_cents": 3632,
-      "zipcode": "95482"
+    "volume_per_capita": {
+      "capped": false,
+      "high": 10133240.625,
+      "low": 9080.0
     }
-  ]
+  },
+  "zips": []
 }

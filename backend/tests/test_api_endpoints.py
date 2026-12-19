@@ -14,6 +14,7 @@ and commit them with the change, so the app's tests see the new shape.
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import sqlite3
@@ -124,7 +125,9 @@ def test_zip_activity_matches_sql(client, payments_db, window):
 
 
 def test_populations_come_from_zcta_density(client, payments_db):
-    body = client.get("/api/v1/dashboard", params={"window": 3600}).json()
+    body = client.get(
+        "/api/v1/dashboard", params={"window": 3600, "zip_states": "CA,NY,WY"}
+    ).json()
     by_state = dict(
         sql(
             payments_db,
@@ -201,8 +204,54 @@ def test_top_merchants_by_brand(client):
     assert {m["brand"] for m in body["merchants"]} == {"Aspen Dental"}
 
 
+def test_dashboard_zips_only_for_the_states_asked(client):
+    everywhere = client.get("/api/v1/activity/zips", params={"window": 3600}).json()
+    assert {z["state"] for z in everywhere["zips"]} == {"CA", "NY", "WY"}
+    none = client.get("/api/v1/dashboard", params={"window": 3600}).json()
+    assert none["zips"] == []
+    some = client.get(
+        "/api/v1/dashboard", params={"window": 3600, "zip_states": "wy, CA"}
+    ).json()
+    assert some["zips"] == [z for z in everywhere["zips"] if z["state"] != "NY"]
+    # The scales span the whole country either way.
+    assert none["zip_scales"] == some["zip_scales"]
+
+
+def _app_scale(values, cap=None):
+    """The app's ColorScale.from_values (frontend/app/colors.py)."""
+    nonzero = sorted(v for v in values if v is not None and v > 0)
+    if not nonzero:
+        return {"low": None, "high": None, "capped": False}
+    high = nonzero[-1]
+    if cap is not None:
+        high = nonzero[max(0, math.ceil(cap * len(nonzero)) - 1)]
+    return {"low": nonzero[0], "high": high, "capped": high < nonzero[-1]}
+
+
+def test_zip_scales_match_the_app_over_every_zip_code(client):
+    zips = client.get("/api/v1/activity/zips", params={"window": 3600}).json()["zips"]
+    scales = client.get("/api/v1/dashboard", params={"window": 3600}).json()[
+        "zip_scales"
+    ]
+
+    def rate(value, population):
+        if population is None or population < api.MIN_POPULATION:
+            return None
+        return value / population * api.PER_CAPITA
+
+    assert scales["count"] == _app_scale([z["count"] for z in zips])
+    assert scales["volume"] == _app_scale([z["sum_cents"] for z in zips])
+    assert scales["count_per_capita"] == _app_scale(
+        [rate(z["count"], z["population"]) for z in zips], api.CAP_QUANTILE
+    )
+    assert scales["volume_per_capita"] == _app_scale(
+        [rate(z["sum_cents"], z["population"]) for z in zips], api.CAP_QUANTILE
+    )
+    assert scales["count"]["low"] >= 1 and not scales["count"]["capped"]
+
+
 def test_dashboard_combines_the_parts(client):
-    params = {"window": 900, "state": "CA", "top": 3}
+    params = {"window": 900, "state": "CA", "top": 3, "zip_states": "CA"}
     body = client.get("/api/v1/dashboard", params=params).json()
     kpis = client.get("/api/v1/kpis", params={"window": 900, "state": "CA"}).json()
     activity = client.get("/api/v1/activity/states", params={"window": 900}).json()
@@ -216,7 +265,7 @@ def test_dashboard_combines_the_parts(client):
     }
     # The map stays national while the panel follows the state.
     assert body["states"] == activity["states"]
-    assert body["zips"] == zips["zips"]
+    assert body["zips"] == [z for z in zips["zips"] if z["state"] == "CA"]
     assert body["timeseries"] == series["points"]
     assert body["top_merchants"] == top["merchants"]
     assert body["latest_payment_at"] <= NOW
@@ -229,6 +278,7 @@ def test_dashboard_combines_the_parts(client):
         ("/api/v1/kpis", {"window": 60}),
         ("/api/v1/kpis", {"state": "ZZ"}),
         ("/api/v1/dashboard", {"state": "OH"}),  # real, but not in the fixture
+        ("/api/v1/dashboard", {"zip_states": "CA,ZZ"}),
         ("/api/v1/dashboard", {"metric": "average"}),
         ("/api/v1/merchants/top", {"n": 0}),
         ("/api/v1/timeseries", {"minutes": 5000}),
@@ -285,7 +335,10 @@ def test_cors_is_off_unless_asked(payments_db):
 
 CONTRACT = {
     "dashboard.json": ("/api/v1/dashboard", {"window": 900}),
-    "dashboard_CA.json": ("/api/v1/dashboard", {"window": 900, "state": "CA"}),
+    "dashboard_CA.json": (
+        "/api/v1/dashboard",
+        {"window": 900, "state": "CA", "zip_states": "CA"},
+    ),
     "dashboard_volume_1h.json": (
         "/api/v1/dashboard",
         {"window": 3600, "metric": "volume"},

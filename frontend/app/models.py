@@ -60,6 +60,34 @@ class ZipActivity:
 
 
 @dataclass(frozen=True)
+class ScaleRange:
+    """Where a color scale starts and ends (see ``colors.ColorScale``)."""
+
+    low: float | None
+    high: float | None
+    capped: bool = False
+
+
+@dataclass(frozen=True)
+class ZipScales:
+    """The zip-code scale ranges over the whole country, from the API: the
+    dashboard only carries the zip codes of the states the map draws."""
+
+    count: ScaleRange
+    volume: ScaleRange
+    count_per_capita: ScaleRange
+    volume_per_capita: ScaleRange
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> ZipScales:
+        return cls(**{name: ScaleRange(**data[name]) for name in data})
+
+    def get(self, metric: Metric, per_capita: bool) -> ScaleRange:
+        name = f"{metric}_per_capita" if per_capita else metric
+        return getattr(self, name)
+
+
+@dataclass(frozen=True)
 class Kpis:
     count: int
     sum_cents: int
@@ -102,10 +130,13 @@ class Dashboard:
     metric: Metric
     latest_payment_at: int | None
     states: tuple[StateActivity, ...]
+    #: Only the states the app asked for (``zip_states``).
     zips: tuple[ZipActivity, ...]
     kpis: Kpis
     timeseries: tuple[MinutePoint, ...]
     top_merchants: tuple[TopMerchant, ...]
+    #: Over every zip code in the country; ``None`` from an older API.
+    zip_scales: ZipScales | None = None
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Dashboard:
@@ -120,6 +151,11 @@ class Dashboard:
             kpis=Kpis(**data["kpis"]),
             timeseries=tuple(MinutePoint(**p) for p in data["timeseries"]),
             top_merchants=tuple(TopMerchant(**m) for m in data["top_merchants"]),
+            zip_scales=(
+                ZipScales.from_json(data["zip_scales"])
+                if data.get("zip_scales")
+                else None
+            ),
         )
 
     def activity_by_state(self) -> dict[str, StateActivity]:

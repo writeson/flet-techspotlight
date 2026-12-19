@@ -68,6 +68,87 @@ def test_selected_state_is_a_plain_backdrop_under_its_zip_codes(dark, backdrop):
     assert view.fills["CA"] == colors.no_data_color(dark)
 
 
+def _map(*, on_view_change=None) -> heatmap.HeatmapView:
+    return heatmap.HeatmapView(
+        geometry.load_states(), geometry.load_zips(), on_select=lambda _: None,
+        on_view_change=on_view_change,
+    )  # fmt: skip
+
+
+def test_selected_state_draws_only_its_own_zip_codes():
+    view = _map()
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    view._show_zips_in_view()
+    states = {view.by_zip[code].state for code in view.visible_zips}
+    assert states == {"CA"} and len(view.visible_zips) > 1000
+    assert view.zip_states_needed == {"CA"}
+
+
+def test_zip_states_needed_follow_the_view():
+    view = _map()
+    assert view.zip_states_needed == frozenset()  # states view: no zip codes
+    # Zoomed in on Lake Tahoe, unselected: California's and Nevada's.
+    view.camera = (39.1, -120.0, 7.5)
+    view._show_zips_in_view()
+    assert view.showing_zips
+    assert view.zip_states_needed == {"CA", "NV"}
+
+
+def test_zip_colors_use_the_country_wide_scale_from_the_api():
+    board = Dashboard.from_json(load_fixture("dashboard_CA.json"))
+    assert board.zip_scales is not None
+    view = _map()
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    view.set_data(
+        board.activity_by_state(), "count", board.activity_by_zip(),
+        zip_scales=board.zip_scales,
+    )  # fmt: skip
+    span = board.zip_scales.count
+    assert (view.zip_scale.low, view.zip_scale.high) == (span.low, span.high)
+    # Not the range of the few California rows on hand.
+    assert span.high is not None and span.high > max(z.count for z in board.zips)
+    view.set_data(board.activity_by_state(), "volume", per_capita=True)
+    span = board.zip_scales.volume_per_capita
+    assert (view.zip_scale.low, view.zip_scale.high) == (span.low, span.high)
+
+
+def test_flush_sends_only_what_changed():
+    view = _map()
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view.set_selected("CA")
+    board = Dashboard.from_json(load_fixture("dashboard_CA.json"))
+    view.set_data(
+        board.activity_by_state(), "count", board.activity_by_zip(),
+        zip_scales=board.zip_scales,
+    )  # fmt: skip
+    sent: list = []
+
+    class Page:
+        def update(self, *controls):
+            sent.extend(controls)
+
+    page = Page()
+    view._page = lambda: page  # ty: ignore[invalid-assignment]
+    view.flush()  # first time: the zip layer and the rest that changed shape
+    assert view.zip_layer in sent and view.selection_layer in sent
+    sent.clear()
+    view.flush()
+    assert sent == []  # nothing changed since
+    # A refresh that changes one zip code's color sends just its markers.
+    code = next(c for c in view.visible_zips if c not in view.zip_activity)
+    rows = dict(view.zip_activity)
+    rows[code] = ZipActivity(code, "CA", count=1, sum_cents=100)
+    view.set_data(view.activity, "count", rows)
+    view.flush()
+    assert sent and all(isinstance(c, heatmap.fm.PolygonMarker) for c in sent)
+    assert {id(m) for m in sent} == {id(m) for m in view._zip_markers[code]}
+
+
 def test_zero_is_gray_not_the_lowest_color():
     scale = colors.ColorScale.from_values([0, 5, 50])
     assert scale.step(0) is None
@@ -253,11 +334,20 @@ def test_dashboard_fixtures_parse(name):
     board = Dashboard.from_json(load_fixture(name))
     assert board.window in settings.WINDOWS
     assert len(board.timeseries) == 60
-    assert board.states and board.zips and board.top_merchants
+    assert board.states and board.top_merchants
     assert all(s.population for s in board.states)
     assert board.kpis.population
-    by_zip = board.activity_by_zip()
-    assert sum(z.count for z in by_zip.values()) == sum(s.count for s in board.states)
+    # Zip codes only for the states asked for (zip_states): CA's fixture
+    # asks for California's, the others for none.
+    assert {z.state for z in board.zips} == ({"CA"} if board.state == "CA" else set())
+    by_state = board.activity_by_state()
+    if board.state == "CA":
+        assert sum(z.count for z in board.zips) == by_state["CA"].count
+    # The zip scales cover the whole country, whatever came with them.
+    scales = board.zip_scales
+    assert scales is not None
+    assert scales.count.low is not None and scales.count.high is not None
+    assert scales.get("volume", True) is scales.volume_per_capita
     assert board.kpis.count >= 0
 
 
@@ -281,7 +371,9 @@ def test_client_sends_filters_and_parses():
     async def go():
         client = _client(handler)
         try:
-            return await client.dashboard(window=900, state="CA", metric="count")
+            return await client.dashboard(
+                window=900, state="CA", metric="count", zip_states=("NV", "CA")
+            )
         finally:
             await client.aclose()
 
@@ -292,6 +384,7 @@ def test_client_sends_filters_and_parses():
         "state": "CA",
         "metric": "count",
         "top": "10",
+        "zip_states": "CA,NV",
     }
     assert board.state == "CA"
 
@@ -446,3 +539,13 @@ def test_status_text():
     }
     state.dashboard = Dashboard.from_json(stale)
     assert app_state.status_text(state).startswith("Generator stopped")
+
+
+def test_camera_chips_move_to_the_top_on_narrow_maps():
+    view = _map()
+    view.size = (390.0, 420.0)  # a phone in portrait
+    view._place_jumps()
+    assert (view.jumps.top, view.jumps.bottom) == (12, None)
+    view.size = (1000.0, 700.0)
+    view._place_jumps()
+    assert (view.jumps.top, view.jumps.bottom) == (None, 12)

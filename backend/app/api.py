@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
 from dataclasses import asdict, dataclass, field
@@ -54,6 +55,7 @@ from schemas import (
     Kpis,
     KpisResponse,
     MinutePoint,
+    ScaleRange,
     StateActivity,
     StateInfo,
     States,
@@ -62,6 +64,7 @@ from schemas import (
     TopMerchants,
     ZipActivity,
     ZipActivityResponse,
+    ZipScales,
 )
 
 logger = logging.getLogger("heatmap-api")
@@ -72,6 +75,12 @@ API_PREFIX = "/api/v1"
 CACHE_SECONDS = 5.0
 #: The per-minute series on the dashboard always covers this many minutes.
 DASHBOARD_MINUTES = 60
+#: Per-capita rates are per this many residents; areas with fewer than
+#: MIN_POPULATION residents get no rate; rate scales top out at the
+#: CAP_QUANTILE. Must match the app's ``models.py`` and ``colors.py``.
+PER_CAPITA = 100_000
+MIN_POPULATION = 1_000
+CAP_QUANTILE = 0.99
 
 
 class ResponseCache:
@@ -141,6 +150,13 @@ class Backend:
         if self._populations is None or not self._populations.by_state:
             self._populations = await queries.populations(self.read_engine)
         return self._populations
+
+    async def valid_states(self, states: str | None) -> tuple[str, ...]:
+        """Normalize and check a comma-separated list of states."""
+        if not states:
+            return ()
+        found = {await self.valid_state(s.strip()) for s in states.split(",")}
+        return tuple(sorted(s for s in found if s))
 
     async def valid_state(self, state: str | None) -> str | None:
         """Normalize ``state`` and check it against ``us_states``.
@@ -261,6 +277,37 @@ def _zips(
         ZipActivity(**asdict(row), population=populations.by_zip.get(row.zipcode))
         for row in rows
     ]
+
+
+def _scale_range(values: list[float], cap: float | None = None) -> ScaleRange:
+    """The app's ``ColorScale.from_values``: nonzero values only, topped at
+    the ``cap`` quantile (nearest rank) when given."""
+    nonzero = sorted(v for v in values if v > 0)
+    if not nonzero:
+        return ScaleRange(low=None, high=None, capped=False)
+    high = nonzero[-1]
+    if cap is not None:
+        high = nonzero[max(0, math.ceil(cap * len(nonzero)) - 1)]
+    return ScaleRange(low=nonzero[0], high=high, capped=high < nonzero[-1])
+
+
+def _zip_scales(
+    rows: list[queries.ZipActivityRow], populations: queries.Populations
+) -> ZipScales:
+    """Scale ranges over every zip code with payments."""
+    counts_per_capita: list[float] = []
+    cents_per_capita: list[float] = []
+    for row in rows:
+        population = populations.by_zip.get(row.zipcode)
+        if population is not None and population >= MIN_POPULATION:
+            counts_per_capita.append(row.count / population * PER_CAPITA)
+            cents_per_capita.append(row.sum_cents / population * PER_CAPITA)
+    return ZipScales(
+        count=_scale_range([r.count for r in rows]),
+        volume=_scale_range([r.sum_cents for r in rows]),
+        count_per_capita=_scale_range(counts_per_capita, CAP_QUANTILE),
+        volume_per_capita=_scale_range(cents_per_capita, CAP_QUANTILE),
+    )
 
 
 def _population(populations: queries.Populations, state: str | None) -> int | None:
@@ -396,14 +443,24 @@ async def dashboard(
     top: Annotated[int, Query(ge=1, le=50)] = 10,
     brand: BrandParam = None,
     metric: MetricParam = "count",
+    zip_states: Annotated[
+        str | None,
+        Query(
+            description="Comma-separated states whose zip codes to include, "
+            "e.g. CA,NV; omit for none (the whole list is "
+            "/api/v1/activity/zips)"
+        ),
+    ] = None,
 ) -> Dashboard:
     """Everything one app refresh needs, in one round trip.
 
-    ``states`` and ``zips`` always cover the whole country, so the map
-    stays colored;
+    ``states`` always covers the whole country, so the map stays colored.
+    ``zips`` holds only the ``zip_states`` the map draws (the full list is
+    tens of thousands of rows), with ``zip_scales`` over the whole country.
     ``kpis``, ``timeseries`` and ``top_merchants`` follow ``state``.
     """
     state = await backend.valid_state(state)
+    wanted = await backend.valid_states(zip_states)
 
     async def compute() -> Dashboard:
         now = backend.clock()
@@ -411,13 +468,15 @@ async def dashboard(
         engine = backend.read_engine
         window_totals = await backend.totals(since, window)
         activity = window_totals.states()
+        populations = await backend.populations()
         zips = window_totals.zips()
+        scales = _zip_scales(zips, populations)
+        zips = [row for row in zips if row.state in wanted]
         totals = window_totals.kpis(state)
         series = await queries.timeseries(engine, int(now), DASHBOARD_MINUTES, state)
         merchants = window_totals.top_merchants(
             state=state, n=top, brand=brand, metric=metric
         )
-        populations = await backend.populations()
         return Dashboard(
             as_of=now,
             window=window,
@@ -426,13 +485,14 @@ async def dashboard(
             latest_payment_at=await queries.latest_payment_at(engine),
             states=_activity(activity, populations),
             zips=_zips(zips, populations),
+            zip_scales=scales,
             kpis=Kpis(**asdict(totals), population=_population(populations, state)),
             timeseries=_points(series),
             top_merchants=_merchants(merchants),
         )
 
     return await backend.cache.get(
-        ("dashboard", window, state, top, brand, metric), compute
+        ("dashboard", window, state, top, brand, metric, wanted), compute
     )
 
 
@@ -512,7 +572,7 @@ def create_app(
         "heatmap. The same process runs the payments generator.",
         lifespan=lifespan,
     )
-    # The dashboard carries every zip code with payments (tens of
+    # /activity/zips carries every zip code with payments (tens of
     # thousands of rows); JSON that repetitive shrinks several times.
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     if cors_origins:

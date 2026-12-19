@@ -7,18 +7,24 @@ The view follows the camera; there is no toggle:
 - **Zip codes**, once a state is selected or the map is zoomed in to
   about state level (``ZIP_MIN_ZOOM``). There are about 33,500, too many
   for flet-map to draw (or anyone to read) at once, so the zip layer holds
-  just the zip codes in view (at most ``MAX_VISIBLE_ZIPS``), refreshed
-  shortly after the camera stops moving. Zip codes are colored on a scale
-  that spans every zip code in the country; those without payments in the
-  window are see-through, and the states underneath show their
-  state-level color, faded (``STATE_FADE``).
+  just the zip codes in view (at most ``MAX_VISIBLE_ZIPS``; with a state
+  selected, only that state's), refreshed shortly after the camera stops
+  moving. Zip codes are colored on a scale that spans every zip code in
+  the country (its range comes from the API, which sends only the zip
+  codes of the states drawn: ``zip_states_needed``); those without
+  payments in the window are see-through, and the states underneath show
+  their state-level color, faded (``STATE_FADE``).
 
 Either view can show totals or rates per 100k residents (``per_capita``).
 Rates leave areas with too few residents gray, and their scale tops out
 at the 99th percentile.
 
 One ``PolygonMarker`` per polygon part; refreshing changes only the fill
-colors that changed. A top layer draws the selected state's outline, so
+colors that changed, and ``flush`` sends just those markers (or the
+controls that changed shape), because Flet diffs every point of every
+marker under a control it updates: a whole-page update costs 30-80 ms.
+For the same reason the camera, pointer and size handlers turn off Flet's
+automatic page update after each event. A top layer draws the selected state's outline, so
 nothing covers it. Overlays on the map hold the legend, the hover card
 (desktop and web) and the AK / HI / US camera chips.
 """
@@ -27,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from typing import cast
 
 import flet as ft
 import flet_map as fm
@@ -53,7 +60,7 @@ from geometry import (
     camera_for_bbox,
     find_state_at,
 )
-from models import MIN_POPULATION, Metric, StateActivity, ZipActivity
+from models import MIN_POPULATION, Metric, StateActivity, ZipActivity, ZipScales
 
 #: Opacity of the state colors under the zip layer.
 STATE_FADE = 0.35
@@ -63,6 +70,14 @@ ZIP_MIN_ZOOM = 5.5
 MAX_VISIBLE_ZIPS = 4000
 #: Seconds the camera must rest before the zip codes in view are redrawn.
 CAMERA_SETTLE_SECONDS = 0.3
+#: Narrower maps (phones) put the AK / HI / US chips at the top, where they
+#: don't cover the legend.
+NARROW_MAP_WIDTH = 600
+#: Seconds the map size must rest before the camera refits to it.
+RESIZE_SETTLE_SECONDS = 0.2
+#: ``flush`` updates changed markers one by one up to this many, else
+#: their whole layer (one message instead of hundreds).
+MAX_MARKER_UPDATES = 300
 ZOOM_HINT = "Zoom in or pick a state to see zip codes"
 
 #: Steps dark enough to need a white label (by contrast, so it follows
@@ -91,6 +106,7 @@ class HeatmapView:
         zips: tuple[ZipShape, ...] = (),
         *,
         on_select: Callable[[str | None], None],
+        on_view_change: Callable[[], None] | None = None,
         dark: bool = False,
     ) -> None:
         self.shapes = shapes
@@ -99,6 +115,7 @@ class HeatmapView:
         self.by_zip = {shape.zip: shape for shape in zips}
         self.zip_index = ZipIndex(zips)
         self._on_select = on_select
+        self._on_view_change = on_view_change
         self.dark = dark
         self.metric: Metric = "count"
         self.per_capita = False
@@ -109,6 +126,8 @@ class HeatmapView:
         self.state_scale = ColorScale(None, None)
         self.activity: dict[str, StateActivity] = {}
         self.zip_activity: dict[str, ZipActivity] = {}
+        #: The country-wide zip scale ranges, from the API.
+        self.zip_scales: ZipScales | None = None
         self.selected: str | None = None
         self.size = (800.0, 500.0)
         #: (latitude, longitude, zoom) of the camera, as last reported.
@@ -117,6 +136,10 @@ class HeatmapView:
         self.visible_zips: list[str] = []
         self._visible_set: frozenset[str] = frozenset()
         self._settle: asyncio.Task[None] | None = None
+        self._refit: asyncio.Task[None] | None = None
+        #: Whether the user has panned or zoomed; until then the camera
+        #: refits the selection (or the US) whenever the map changes size.
+        self._user_moved = False
         #: ("zip", "11226") or ("state", "NY") under the pointer.
         self._hovered: tuple[str, str] | None = None
         self._coordinates: dict[str, list[list[fm.MapLatitudeLongitude]]] = {}
@@ -124,6 +147,12 @@ class HeatmapView:
         self.fills: dict[str, str] = {}
         self._zip_markers: dict[str, list[fm.PolygonMarker]] = {}
         self.zip_fills: dict[str, str] = {}
+        #: What ``flush`` sends: controls that changed shape, and markers
+        #: whose colors changed.
+        self._dirty: set[ft.BaseControl] = set()
+        self._changed_states: list[fm.PolygonMarker] = []
+        self._changed_zips: list[fm.PolygonMarker] = []
+        self._legend_key: tuple | None = None
 
         polygons: list[fm.PolygonMarker] = []
         for shape in shapes:
@@ -251,34 +280,54 @@ class HeatmapView:
         metric: Metric,
         zip_activity: dict[str, ZipActivity] | None = None,
         per_capita: bool | None = None,
+        zip_scales: ZipScales | None = None,
     ) -> None:
-        """Recolor the map.
+        """Recolor the map (call ``flush`` to send the changes).
 
         The scale spans every state, or every zip code, in the country,
-        whatever is selected.
+        whatever is selected. ``zip_activity`` may hold only some states'
+        zip codes; ``zip_scales`` then gives the country-wide ranges.
         """
         self.activity = activity
         self.metric = metric
         if zip_activity is not None:
             self.zip_activity = zip_activity
+        if zip_scales is not None:
+            self.zip_scales = zip_scales
         if per_capita is not None:
             self.per_capita = per_capita
         cap = CAP_QUANTILE if self.per_capita else None
         self.state_scale = ColorScale.from_values(
             (a.measure(metric, self.per_capita) for a in activity.values()), cap
         )
-        self.zip_scale = ColorScale.from_values(
-            (z.measure(metric, self.per_capita) for z in self.zip_activity.values()),
-            cap,
-        )
+        if self.zip_scales is not None:
+            span = self.zip_scales.get(metric, self.per_capita)
+            self.zip_scale = ColorScale(span.low, span.high, span.capped)
+        else:
+            self.zip_scale = ColorScale.from_values(
+                (
+                    z.measure(metric, self.per_capita)
+                    for z in self.zip_activity.values()
+                ),
+                cap,
+            )
         self._show_zips_in_view()
         self._update_legend()
         if self._hovered:
             self._show_hover(*self._hovered)
+            self._dirty.add(self.hover_card)
 
     @property
     def showing_zips(self) -> bool:
         return bool(self.visible_zips)
+
+    @property
+    def zip_states_needed(self) -> frozenset[str]:
+        """The states whose zip codes the map draws (or is about to, for a
+        selected state): what the app asks the API for."""
+        if self.selected is not None:
+            return frozenset({self.selected})
+        return frozenset(self.by_zip[code].state for code in self.visible_zips)
 
     def _zips_to_show(self) -> list[str]:
         """The zip codes the camera shows now, or none when zoomed out."""
@@ -286,7 +335,9 @@ class HeatmapView:
         if zoom < ZIP_MIN_ZOOM and self.selected is None:
             return []
         in_view = self.zip_index.in_bbox(bbox_for_camera(lat, lon, zoom, *self.size))
-        if len(in_view) > MAX_VISIBLE_ZIPS and self.selected is not None:
+        if self.selected is not None:
+            # Only the selected state's: its bounding box takes in many of
+            # its neighbors' zip codes, each one more polygon to send.
             in_view = [z for z in in_view if z.state == self.selected]
         if len(in_view) > MAX_VISIBLE_ZIPS:
             return []
@@ -302,9 +353,14 @@ class HeatmapView:
             for code in codes:
                 polygons.extend(self._zip_markers_for(code))
             self.zip_layer.polygons = polygons
+            self._dirty.add(self.zip_layer)
         self.scale = self.zip_scale if self.showing_zips else self.state_scale
-        self.state_layer.polygon_labels = not self.showing_zips
-        self.zoom_hint.visible = not self.showing_zips
+        if self.state_layer.polygon_labels == self.showing_zips:
+            self.state_layer.polygon_labels = not self.showing_zips
+            self._dirty.add(self.state_layer)
+        if self.zoom_hint.visible == self.showing_zips:
+            self.zoom_hint.visible = not self.showing_zips
+            self._dirty.add(self.legend)
         self._color_zips()
         self._color_states()
         self._update_legend()
@@ -339,6 +395,7 @@ class HeatmapView:
             self.zip_fills[code] = fill
             for marker in markers:
                 marker.color = fill
+            self._changed_zips.extend(markers)
 
     def _color_states(self) -> None:
         """State fills on the state scale: solid in the states view, faded
@@ -364,8 +421,14 @@ class HeatmapView:
                     marker.label_text_style = ft.TextStyle(
                         size=10, weight=ft.FontWeight.W_600, color=label
                     )
+            self._changed_states.extend(markers)
 
     def _update_legend(self) -> None:
+        key = (self.scale, self.metric, self.per_capita, self.showing_zips)
+        if key == self._legend_key:
+            return  # rebuilding the swatches would send them all again
+        self._legend_key = key
+        self._dirty.add(self.legend)
         stops = self.scale.legend(self.metric, self.per_capita)
         self.legend_swatches.controls = [
             ft.Container(width=18, height=14, bgcolor=color, tooltip=label)
@@ -394,6 +457,7 @@ class HeatmapView:
             for marker in markers:
                 marker.border_color = border
         self.no_data_swatch.bgcolor = no_data_color(dark)
+        self._dirty.update((self.state_layer, self.legend))
         # Force the states to recolor (no-data gray depends on the theme).
         # Zip fills don't: palette colors or transparent in either theme,
         # and recoloring 33,500 polygons for nothing is slow.
@@ -415,6 +479,7 @@ class HeatmapView:
             )
             for ring in (self._coordinates.get(abbr, []) if abbr else [])
         ]
+        self._dirty.add(self.selection_layer)
         # The selected state's backdrop moves with the selection.
         self._color_states()
 
@@ -426,16 +491,54 @@ class HeatmapView:
         self.camera = (lat, lon, zoom)
         self._redraw_view()
 
+    def flush(self) -> None:
+        """Send what changed since the last flush: the controls that changed
+        shape, and the markers whose colors changed (their whole layer when
+        there are many). Nothing else is diffed."""
+        controls = list(self._dirty)
+        for layer, markers in (
+            (self.state_layer, self._changed_states),
+            (self.zip_layer, self._changed_zips),
+        ):
+            if layer in self._dirty:
+                continue  # updating the layer sends its markers
+            if len(markers) > MAX_MARKER_UPDATES:
+                controls.append(layer)
+            else:
+                controls.extend(markers)
+        self._dirty.clear()
+        self._changed_states.clear()
+        self._changed_zips.clear()
+        page = self._page()
+        if controls and page is not None:
+            # Markers are BaseControls; Page.update patches any control,
+            # whatever its annotation says (BaseControl.update does the same).
+            page.update(*cast(list[ft.Control], controls))
+
+    def _page(self) -> ft.Page | None:
+        try:
+            return self.control.page
+        except RuntimeError:
+            return None  # not on a page yet (unit tests)
+
     def _redraw_view(self) -> None:
         before = (list(self.visible_zips), self.zoom_hint.visible)
         self._show_zips_in_view()
         if (self.visible_zips, self.zoom_hint.visible) != before:
             self._hovered = None
             self.hover_card.visible = False
-            self.control.update()
+            self._dirty.add(self.hover_card)
+            if self._on_view_change is not None:
+                self._on_view_change()
+        self.flush()
 
     async def _moved(self, e: fm.MapPositionChangeEvent) -> None:
         """Track the camera; redraw the zip codes once it comes to rest."""
+        # A camera animation fires dozens of these: don't let Flet diff the
+        # whole page after each one.
+        ft.context.disable_auto_update()
+        if e.has_gesture:
+            self._user_moved = True
         camera = e.camera
         self.camera = (camera.center.latitude, camera.center.longitude, camera.zoom)
         if self._settle is not None:
@@ -451,13 +554,36 @@ class HeatmapView:
         await self.fit(shape.bbox if shape else CONTIGUOUS_US)
 
     def _jump(self, label: str) -> None:
+        self._user_moved = True  # keep the chosen view through resizes
         asyncio.create_task(self.fit(JUMPS[label]))
 
     # --- events ----------------------------------------------------------
 
     def _resized(self, e: ft.LayoutSizeChangeEvent) -> None:
-        if e.width and e.height:
-            self.size = (e.width, e.height)
+        ft.context.disable_auto_update()
+        if not (e.width and e.height):
+            return
+        self.size = (e.width, e.height)
+        self._place_jumps()
+        self.flush()
+        if not self._user_moved:
+            # The map fit the US at its first size, which on a phone is the
+            # wide layout's before the page settles: refit to the real one.
+            if self._refit is not None:
+                self._refit.cancel()
+            self._refit = asyncio.create_task(self._refit_after_resize())
+
+    async def _refit_after_resize(self) -> None:
+        await asyncio.sleep(RESIZE_SETTLE_SECONDS)
+        await self.fit_selection()
+
+    def _place_jumps(self) -> None:
+        """Bottom right beside the legend, or top right on narrow maps,
+        where the legend takes the bottom's whole width."""
+        top, bottom = (12, None) if self.size[0] < NARROW_MAP_WIDTH else (None, 12)
+        if (self.jumps.top, self.jumps.bottom) != (top, bottom):
+            self.jumps.top, self.jumps.bottom = top, bottom
+            self._dirty.add(self.jumps)
 
     def _tap(self, e: fm.MapTapEvent) -> None:
         shape = find_state_at(
@@ -475,6 +601,8 @@ class HeatmapView:
         return ("state", shape.abbr) if shape else None
 
     def _hover(self, e: fm.MapHoverEvent) -> None:
+        # Fires on every pointer move: update the card alone, if anything.
+        ft.context.disable_auto_update()
         hit = self._hit(e.coordinates.longitude, e.coordinates.latitude)
         if hit == self._hovered:
             return

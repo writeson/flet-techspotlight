@@ -45,8 +45,11 @@ class HeatmapApp:
             shapes,
             load_zips(),
             on_select=self.select,
+            on_view_change=self._view_changed,
             dark=self.state.dark,
         )
+        #: The states whose zip codes the data on hand covers.
+        self.zip_states_loaded: frozenset[str] = frozenset()
         self.panel = Panel(
             shapes,
             on_state=self.select,
@@ -110,11 +113,13 @@ class HeatmapApp:
         self._update_theme_button()
         self.layout()
 
-    def layout(self) -> None:
+    def layout(self) -> bool:
+        """Arrange map and panel for the window; whether anything changed."""
         width = self.page.width or 1280
         height = self.page.height or 800
         wide = width >= WIDE_LAYOUT or (width > height and width >= 600)
-        if wide != self.wide:
+        changed = wide != self.wide
+        if changed:
             self.wide = wide
             self.page.controls.clear()
             if wide:
@@ -153,11 +158,28 @@ class HeatmapApp:
                     )
                 )
         if not wide:
-            self.map_box.height = max(320, height * 0.5)
+            map_height = max(320, height * 0.5)
+            changed = changed or map_height != self.map_box.height
+            self.map_box.height = map_height
+        return changed
 
     def _resized(self, _e: ft.PageResizeEvent) -> None:
-        self.layout()
-        self.page.update()
+        # Resizing fires many events; a whole-page update (every map
+        # marker diffed) only when the layout actually changed.
+        ft.context.disable_auto_update()
+        if self.layout():
+            self.page.update()
+
+    def push(self, *extra: ft.Control, panel: bool = True) -> None:
+        """Send the changes: the map's own (``HeatmapView.flush``: just the
+        markers and controls that changed), the status line and banner, the
+        panel and ``extra``. A whole-page update would diff every point of
+        every map marker, 30-80 ms each time."""
+        self.map.flush()
+        controls: list[ft.Control] = [self.status, self.status_dot, self.banner, *extra]
+        if panel:
+            controls.append(self.panel.control)
+        self.page.update(*controls)
 
     # --- data ------------------------------------------------------------
 
@@ -169,6 +191,9 @@ class HeatmapApp:
             self.state.metric,
             self.state.brand,
         )
+        # Only the zip codes the map draws: all of them are tens of
+        # thousands of rows (the API sends the country-wide scale apart).
+        zip_states = self.map.zip_states_needed
         try:
             board = await self.client.dashboard(
                 window=request[0],
@@ -176,12 +201,13 @@ class HeatmapApp:
                 metric=request[2],
                 top=TOP_MERCHANTS,
                 brand=request[3],
+                zip_states=tuple(zip_states),
             )
         except ApiError as error:
             self.state.online = False
             self.state.error = str(error)
             self.show_status()
-            self.page.update()
+            self.push(panel=False)
             return False
         current = (
             self.state.window,
@@ -195,9 +221,18 @@ class HeatmapApp:
         self.state.online = True
         self.state.error = None
         self.state.last_success = now()
+        self.zip_states_loaded = zip_states
         self.redraw()
-        self.page.update()
+        self.push()
+        # The camera may have moved to other states during the request.
+        self._view_changed()
         return True
+
+    def _view_changed(self) -> None:
+        """The map now draws zip codes of states the data doesn't cover:
+        refresh now rather than in up to 20 s."""
+        if not self.map.zip_states_needed <= self.zip_states_loaded:
+            self.refresher.wake()
 
     def redraw(self) -> None:
         board = self.state.dashboard
@@ -207,6 +242,7 @@ class HeatmapApp:
                 self.state.metric,
                 board.activity_by_zip(),
                 per_capita=self.state.per_capita,
+                zip_scales=board.zip_scales,
             )
             self.panel.show(
                 board,
@@ -253,7 +289,7 @@ class HeatmapApp:
         self.state.selected = abbr
         self.map.set_selected(abbr)
         self.panel.set_selected(abbr)
-        self.page.update()
+        self.push()
         self.page.run_task(self.map.fit_selection)
         self.refresher.wake()
 
@@ -261,14 +297,14 @@ class HeatmapApp:
         self.state.metric = metric
         self.panel.set_metric(metric)
         self.redraw()  # recolor from the data on hand at once
-        self.page.update()
+        self.push()
         self.refresher.wake()
 
     def set_per_capita(self, on: bool) -> None:
         """Totals or rates per 100k residents; the data on hand has both."""
         self.state.per_capita = on
         self.redraw()
-        self.page.update()
+        self.push()
 
     def set_window(self, window: int) -> None:
         self.state.window = window
@@ -291,7 +327,7 @@ class HeatmapApp:
             "Resume live updates" if self.state.paused else "Pause live updates"
         )
         self.show_status()
-        self.page.update()
+        self.push(self.pause_button, panel=False)
 
     def toggle_theme(self, _e: ft.Event[ft.IconButton]) -> None:
         self.state.dark = not self.state.dark

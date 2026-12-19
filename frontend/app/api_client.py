@@ -60,7 +60,10 @@ class ApiClient:
         metric: Metric = "count",
         top: int = 10,
         brand: str | None = None,
+        zip_states: tuple[str, ...] = (),
     ) -> Dashboard:
+        """One refresh. ``zip_states``: the states whose zip codes the map
+        draws (the dashboard has no zip codes otherwise)."""
         data = await self._get(
             "/dashboard",
             {
@@ -69,6 +72,7 @@ class ApiClient:
                 "metric": metric,
                 "top": top,
                 "brand": brand,
+                "zip_states": ",".join(sorted(zip_states)) or None,
             },
         )
         try:

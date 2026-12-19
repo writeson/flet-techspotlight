@@ -263,6 +263,16 @@ target another file.
   re-renders the Flutter project (flet upgrade, build-option change).
   Also: Xcode 26+ replaced Simulator.app with DeviceHub — `open -a
   Simulator` failing is by design. Details and exact patches: README.
+- **Avoid `page.update()` in the app's hot paths.** Flet diffs every point
+  of every map marker under the control it updates (30-80 ms for the whole
+  page), and auto-updates the whole page after any event handler that
+  doesn't call `update()` itself. Map event handlers call
+  `ft.context.disable_auto_update()`; refreshes and filter changes use
+  `HeatmapApp.push()` / `HeatmapView.flush()`, which send only what changed.
+- **The dashboard's `zips` holds only the states in `zip_states`**; the map's
+  zip color scale comes from `zip_scales` (country-wide, computed in
+  `backend/app/api.py` with constants that must match the app's
+  `models.py`/`colors.py`).
 - **Large-file hook**: `check-added-large-files` allows up to 3000 KB so
   README screenshots (~1–2 MB app captures) can be committed.
 

@@ -130,7 +130,7 @@ read. FastAPI publishes the OpenAPI description at `/docs` and
 |---|---|---|
 | `/api/v1/health` | none | `status`, `schema_revision`, `merchants`, `latest_payment_at` (lets the app show "generator stopped") |
 | `/api/v1/states` | none | `[{fips, abbr, name}]`, the 50 states and DC |
-| `/api/v1/dashboard` | `window` (seconds), `state` (optional), `top` (default 10) | Everything one refresh needs, in one round trip: per-state activity, KPIs, the per-minute series, top states and top merchants |
+| `/api/v1/dashboard` | `window` (seconds), `state` (optional), `top` (default 10), `zip_states` (added later) | Everything one refresh needs, in one round trip: per-state activity, KPIs, the per-minute series, top states and top merchants |
 | `/api/v1/activity/states` | `window` | `[{state, count, sum_cents}]` |
 | `/api/v1/kpis` | `window`, `state` | `count`, `sum_cents`, `per_second` |
 | `/api/v1/timeseries` | `minutes` (default 60), `state` | `[{minute, count, sum_cents}]` |
@@ -565,6 +565,36 @@ reason found while building it:
   - `/api/v1/dashboard` gained a `zips` list (zip code, state, count,
     volume, for the whole country), and `/api/v1/activity/zips` returns
     the same on its own. Switching views doesn't refetch.
+- **Performance pass (after zip codes and per-capita rates).** Measured
+  by driving the desktop app with a script that timed Flet's patches:
+  - **Zip codes only for the states drawn.** `/api/v1/dashboard` takes
+    `zip_states` (comma-separated) and returns zip rows only for those
+    states, none when it is omitted; `/api/v1/activity/zips` still has them
+    all. The color scale still spans every zip code in the country, so the
+    response adds `zip_scales`: `{low, high, capped}` for count, volume and
+    both per-100k rates, worked out by the API the same way as
+    `ColorScale.from_values` (`MIN_POPULATION`, `PER_CAPITA` and
+    `CAP_QUANTILE` are duplicated in `api.py` and must match the app). The
+    app asks for `HeatmapView.zip_states_needed` (the selected state, else
+    the states of the zip codes in view) and refreshes at once when the
+    camera brings in a state the data doesn't cover. A states-view poll
+    went from 1.6 MB of JSON (240 KB gzipped) to 9 KB; California's, 116 KB.
+  - **A selected state draws only its own zip codes**, not the neighbors'
+    inside its bounding box: California's view went from 2,847 polygons to
+    1,795.
+  - **No whole-page updates on the hot paths.** Flet diffs every point of
+    every marker under a control it updates, so `page.update()` cost
+    30-80 ms. Worse, Flet updates the whole page after every event whose
+    handler doesn't call `update()` itself, and a camera animation fires
+    about 50 `on_position_change` events: selecting a state spent 1.8 s,
+    and deselecting 3.9 s, in those updates. The map's camera, hover and
+    resize handlers now call `ft.context.disable_auto_update()`, and the
+    app sends targeted updates (`HeatmapApp.push`): the panel, the status
+    line, and `HeatmapView.flush`, which sends the markers whose colors
+    changed (their whole layer above `MAX_MARKER_UPDATES`, 300) plus any
+    control that changed shape. The legend is rebuilt only when its scale
+    changes. Now selecting a state takes 0.19 s, deselecting 0.1 s, and a
+    refresh with zip codes showing 10 ms instead of 79 ms.
 - **Per-capita rates.** A **Measure** toggle in the panel (key
   `per_capita`): **Total** (the default) or **Per 100k residents**.
   - Populations are 2020 census counts from `zcta_density`: a zip code's
