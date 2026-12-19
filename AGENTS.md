@@ -76,8 +76,8 @@ single root `uv.lock`:
   `refresh.py` (20 s polling, backoff, pause). `models`, `settings`,
   `geometry`, `colors`, `app_state` and `refresh` don't import Flet. Plus
   `[tool.flet]` build config in its `pyproject.toml`. Build output
-  lands in `frontend/app/build/` (git-ignored except the release APK,
-  tracked via LFS).
+  lands in `frontend/app/build/`, fully git-ignored: APKs are not
+  committed (attach release builds to GitHub releases instead).
 - `frontend/tests/` — pytest suite for the app: `test_logic.py` (unit
   tests, no Flet host), `test_app_ui.py` (UI tests against `stub_api.py`, a
   local HTTP server serving `fixtures/api/*.json`). Its
