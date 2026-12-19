@@ -73,8 +73,11 @@ single root `uv.lock`:
   `models.py`, `settings.py` (API address per platform, `HEATMAP_API_URL`
   override), `geometry.py` (bundled outlines, point-in-polygon, camera
   fitting), `colors.py` (palette, log-scale buckets), `app_state.py`,
-  `refresh.py` (20 s polling, backoff, pause). `models`, `settings`,
-  `geometry`, `colors`, `app_state` and `refresh` don't import Flet. Plus
+  `refresh.py` (20 s polling, backoff, pause), `stats.py` (zip-code
+  distribution statistics) and `zip_stats.py` (the bottom sheet a tapped
+  zip code opens: its state's histogram, normal curve and summary).
+  `models`, `settings`, `geometry`, `colors`, `app_state`, `refresh` and
+  `stats` don't import Flet. Plus
   `[tool.flet]` build config in its `pyproject.toml`. Build output
   lands in `frontend/app/build/`, fully git-ignored: APKs are not
   committed (attach release builds to GitHub releases instead).

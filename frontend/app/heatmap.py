@@ -107,6 +107,7 @@ class HeatmapView:
         *,
         on_select: Callable[[str | None], None],
         on_view_change: Callable[[], None] | None = None,
+        on_zip_tap: Callable[[str], None] | None = None,
         dark: bool = False,
     ) -> None:
         self.shapes = shapes
@@ -114,7 +115,12 @@ class HeatmapView:
         self.by_abbr = {shape.abbr: shape for shape in shapes}
         self.by_zip = {shape.zip: shape for shape in zips}
         self.zip_index = ZipIndex(zips)
+        #: Every zip code with an outline, by state.
+        self.zips_by_state: dict[str, list[str]] = {}
+        for shape in zips:
+            self.zips_by_state.setdefault(shape.state, []).append(shape.zip)
         self._on_select = on_select
+        self._on_zip_tap = on_zip_tap
         self._on_view_change = on_view_change
         self.dark = dark
         self.metric: Metric = "count"
@@ -586,9 +592,16 @@ class HeatmapView:
             self._dirty.add(self.jumps)
 
     def _tap(self, e: fm.MapTapEvent) -> None:
-        shape = find_state_at(
-            e.coordinates.longitude, e.coordinates.latitude, self.shapes
-        )
+        """A drawn zip code opens its state's distribution popup; anywhere
+        else selects the state under the tap (or none). Both callbacks
+        send their own targeted updates."""
+        ft.context.disable_auto_update()
+        lon, lat = e.coordinates.longitude, e.coordinates.latitude
+        hit = self._hit(lon, lat)
+        if hit is not None and hit[0] == "zip" and self._on_zip_tap is not None:
+            self._on_zip_tap(hit[1])
+            return
+        shape = find_state_at(lon, lat, self.shapes)
         self._on_select(shape.abbr if shape else None)
 
     def _hit(self, lon: float, lat: float) -> tuple[str, str] | None:

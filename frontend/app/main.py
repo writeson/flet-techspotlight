@@ -24,6 +24,7 @@ from models import Metric
 from panel import Panel
 from refresh import Refresher
 from settings import api_base_url
+from zip_stats import ZipStatsSheet
 
 TITLE = "US Payments Heatmap"
 SEED_COLOR = ft.Colors.INDIGO
@@ -46,6 +47,7 @@ class HeatmapApp:
             load_zips(),
             on_select=self.select,
             on_view_change=self._view_changed,
+            on_zip_tap=self.show_zip_stats,
             dark=self.state.dark,
         )
         #: The states whose zip codes the data on hand covers.
@@ -60,6 +62,7 @@ class HeatmapApp:
             window=self.state.window,
             per_capita=self.state.per_capita,
         )
+        self.zip_stats = ZipStatsSheet()
         self.refresher = Refresher(self.refresh)
         self.status = ft.Text(status_text(self.state), key="status", size=12)
         self.status_dot = ft.Icon(ft.Icons.CIRCLE, size=10, color=ft.Colors.GREY)
@@ -179,6 +182,8 @@ class HeatmapApp:
         controls: list[ft.Control] = [self.status, self.status_dot, self.banner, *extra]
         if panel:
             controls.append(self.panel.control)
+            if self.zip_stats.is_open:
+                controls.append(self.zip_stats.body)
         self.page.update(*controls)
 
     # --- data ------------------------------------------------------------
@@ -253,6 +258,9 @@ class HeatmapApp:
                 brand=self.state.brand,
                 per_capita=self.state.per_capita,
             )
+            if self.zip_stats.is_open:
+                assert self.zip_stats.zip is not None
+                self._fill_zip_stats(self.zip_stats.zip)
         self.show_status()
 
     def show_status(self) -> None:
@@ -281,7 +289,30 @@ class HeatmapApp:
         else:
             self.banner.visible = False
 
+    def _fill_zip_stats(self, zip_code: str) -> None:
+        shape = self.map.by_zip[zip_code]
+        self.zip_stats.show(
+            zip_code=zip_code,
+            state=shape.state,
+            state_name=self.map.by_abbr[shape.state].name,
+            city=shape.city,
+            codes=self.map.zips_by_state.get(shape.state, ()),
+            rows=self.map.zip_activity,
+            metric=self.state.metric,
+            per_capita=self.state.per_capita,
+        )
+
     # --- user actions ----------------------------------------------------
+
+    def show_zip_stats(self, zip_code: str) -> None:
+        """Open (or move) the popup on the tapped zip code's state; every
+        refresh while it is open recomputes it."""
+        was_open = self.zip_stats.is_open
+        self._fill_zip_stats(zip_code)
+        if was_open:
+            self.zip_stats.body.update()
+        else:
+            self.page.show_dialog(self.zip_stats.control)
 
     def select(self, abbr: str | None) -> None:
         if abbr == self.state.selected:

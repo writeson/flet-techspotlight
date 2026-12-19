@@ -11,6 +11,7 @@ import flet_charts as fch
 from colors import ColorScale, format_value
 from geometry import StateShape
 from models import Dashboard, Metric, per_capita_rate
+from stats import axis_ticks
 
 ALL = "all"
 WINDOW_LABELS = {300: "5m", 900: "15m", 3600: "1h"}
@@ -207,7 +208,13 @@ class Panel:
     def _show_line(self, board: Dashboard, metric: Metric) -> None:
         values = [p.value(metric) for p in board.timeseries]
         top = max(values, default=0)
-        self.line.max_y = max(top * 1.15, 1)
+        step, ticks = axis_ticks(top * 1.1, whole=True)
+        self.line.max_y = ticks[-1]
+        self.line.horizontal_grid_lines = fch.ChartGridLines(
+            interval=step,
+            color=ft.Colors.with_opacity(0.15, ft.Colors.ON_SURFACE),
+            width=1,
+        )
         self.line.min_x = 0
         self.line.max_x = max(len(values) - 1, 1)
         self.line.data_series = [
@@ -228,14 +235,15 @@ class Panel:
                 below_line_bgcolor=ft.Colors.with_opacity(0.15, ft.Colors.PRIMARY),
             )
         ]
+        # Labels only on fl_chart's ticks: multiples of label_spacing.
         self.line.left_axis = fch.ChartAxis(
             label_size=44,
+            label_spacing=step,
             labels=[
                 fch.ChartAxisLabel(
                     value=v, label=ft.Text(format_value(v, metric), size=10)
                 )
-                for v in (0, top / 2, top)
-                if top
+                for v in ticks
             ],
         )
         self.line.bottom_axis = fch.ChartAxis(
@@ -333,7 +341,9 @@ class Panel:
     ) -> None:
         """(label, value, tooltip, highlighted) per bar, left to right."""
         peak = max((value for _, value, _, _ in bars), default=0)
-        self.bars.max_y = max(peak * 1.1, 1)
+        # Rates can be fractions; totals are whole.
+        step, ticks = axis_ticks(peak * 1.05, whole=not per_capita)
+        self.bars.max_y = ticks[-1]
         self.bars.groups = [
             fch.BarChartGroup(
                 x=i,
@@ -361,13 +371,13 @@ class Panel:
         )
         self.bars.left_axis = fch.ChartAxis(
             label_size=44,
+            label_spacing=step,
             labels=[
                 fch.ChartAxisLabel(
                     value=v,
                     label=ft.Text(format_value(v, metric, per_capita), size=10),
                 )
-                for v in (0, peak / 2, peak)
-                if peak
+                for v in ticks
             ],
         )
 

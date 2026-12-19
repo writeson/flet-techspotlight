@@ -143,7 +143,10 @@ def format_cents(cents: float) -> str:
 
 
 def format_rate(value: float) -> str:
-    """Per-capita rates keep a decimal when small: 0.42, 4.2, 42, 4.2k."""
+    """Per-capita rates keep a decimal when small: 0.42, 4.2, 42, 4.2k
+    (and 0, not 0.00)."""
+    if value == 0:
+        return "0"
     if value < 1:
         return f"{value:.2f}"
     if value < 10:

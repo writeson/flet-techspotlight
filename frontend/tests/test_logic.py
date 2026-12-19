@@ -195,6 +195,7 @@ def test_per_capita_scale_caps_at_the_99th_percentile():
 
 def test_rate_formatting():
     assert colors.format_rate(0.425) == "0.42"
+    assert colors.format_rate(0) == "0"
     assert colors.format_rate(4.25) == "4.2"
     assert colors.format_rate(42.5) == "42"
     assert colors.format_rate(4_250) == "4.2k"
@@ -549,3 +550,142 @@ def test_camera_chips_move_to_the_top_on_narrow_maps():
     view.size = (1000.0, 700.0)
     view._place_jumps()
     assert (view.jumps.top, view.jumps.bottom) == (None, 12)
+
+
+# --- zip-code distribution popup ----------------------------------------------
+
+
+def test_summary_and_histogram():
+    import stats
+
+    values = [0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 4.0, 22.0]
+    summary = stats.summarize(values)
+    assert summary is not None
+    assert (summary.count, summary.minimum, summary.maximum) == (10, 0, 22)
+    assert summary.mean == pytest.approx(4.0)
+    assert summary.median == 2.0
+    assert summary.std == pytest.approx(
+        37.2**0.5
+    )  # population: sum of squares 372 / 10
+    bins = stats.histogram(values, bins=11)
+    assert [b.count for b in bins] == [3, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1]
+    assert (bins[0].low, bins[-1].high) == (0, pytest.approx(22))
+    assert stats.summarize([]) is None and stats.histogram([]) == []
+    # All the same: one bin, no curve.
+    same = stats.summarize([5.0, 5.0])
+    assert same is not None and stats.histogram([5.0, 5.0])[0].count == 2
+    assert stats.normal_curve(same, 5, 6, 1) == []
+
+
+def test_normal_curve_is_scaled_to_the_histogram():
+    import stats
+
+    summary = stats.Summary(count=100, minimum=0, maximum=20, mean=10, median=10, std=2)
+    curve = stats.normal_curve(summary, 0, 20, bin_width=1)
+    assert len(curve) == stats.CURVE_POINTS
+    peak_x, peak_y = max(curve, key=lambda p: p[1])
+    assert peak_x == pytest.approx(10)
+    # 100 values in bins 1 wide: about 100 / (2 * sqrt(2 pi)) at the mean.
+    assert peak_y == pytest.approx(19.947, abs=1e-3)
+    # The area under it is about the number of values.
+    step = 20 / (stats.CURVE_POINTS - 1)
+    assert sum(y for _, y in curve) * step == pytest.approx(100, rel=0.01)
+
+
+def test_zip_values_count_quiet_zip_codes_as_zero_but_dont_rate_them():
+    import stats
+
+    rows = {
+        "10001": ZipActivity("10001", "NY", count=4, sum_cents=800, population=20_000),
+        "10002": ZipActivity("10002", "NY", count=2, sum_cents=100, population=10),
+    }
+    codes = ["10001", "10002", "10003"]
+    assert stats.zip_values(codes, rows, "count", False) == [4, 2, 0]
+    assert stats.zip_values(codes, rows, "volume", False) == [800, 100, 0]
+    # 10002 has too few residents, 10003 no row (no population): unrated.
+    assert stats.zip_values(codes, rows, "count", True) == [per_capita_rate(4, 20_000)]
+
+
+def test_zip_stats_popup_describes_the_tapped_zip_codes_state():
+    from zip_stats import ZipStatsSheet
+
+    view = _map()
+    board = Dashboard.from_json(load_fixture("dashboard_CA.json"))
+    rows = board.activity_by_zip()
+    code = next(iter(rows))
+    sheet = ZipStatsSheet()
+    assert not sheet.is_open
+    codes = view.zips_by_state["CA"]
+    sheet.show(
+        zip_code=code, state="CA", state_name="California",
+        city=view.by_zip[code].city, codes=codes, rows=rows,
+        metric="count", per_capita=False,
+    )  # fmt: skip
+    assert sheet.is_open and (sheet.state, sheet.zip) == ("CA", code)
+    assert sheet.title.value == "Payments per zip code · California"
+    assert sheet.subtitle.value is not None
+    assert sheet.subtitle.value.startswith(f"{code} · ")
+    numbers = {c.controls[0].value: c.controls[1].value for c in sheet.numbers.controls}
+    assert numbers["Zip codes"] == f"{len(codes):,}"
+    assert numbers["Min"] == "0"  # most zip codes have no payments in a fixture
+    # Histogram, normal curve, mean, this zip code.
+    assert len(sheet.chart.data_series) == 4
+    # A state without data: no numbers, a message instead of the chart.
+    sheet.show(
+        zip_code=code, state="CA", state_name="California", city="X",
+        codes=[], rows={}, metric="volume", per_capita=True,
+    )  # fmt: skip
+    assert sheet.empty.visible and not sheet.chart.visible
+    assert sheet.numbers.controls == []
+
+
+def test_tapping_a_drawn_zip_code_opens_its_popup_not_a_selection():
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    tapped: list[str] = []
+    selected: list[str | None] = []
+    view = heatmap.HeatmapView(
+        geometry.load_states(), geometry.load_zips(),
+        on_select=selected.append, on_zip_tap=tapped.append,
+    )  # fmt: skip
+    view.camera = (39.1, -120.0, 7.5)  # Lake Tahoe: zip codes drawn
+    view._show_zips_in_view()
+    lon, lat = next(
+        (x / 100, y / 100)
+        for x in range(-12100, -11900, 7)
+        for y in range(3850, 3950, 7)
+        if (view._hit(x / 100, y / 100) or ("",))[0] == "zip"
+    )
+
+    def tap(lon: float, lat: float) -> None:
+        coordinates = SimpleNamespace(longitude=lon, latitude=lat)
+        view._tap(cast(Any, SimpleNamespace(coordinates=coordinates)))
+
+    tap(lon, lat)
+    hit = view._hit(lon, lat)
+    assert hit is not None and hit[0] == "zip" and tapped == [hit[1]]
+    assert selected == []
+    # Zoomed out, the same tap selects the state.
+    view.camera = geometry.camera_for_bbox(geometry.CONTIGUOUS_US, *view.size)
+    view._show_zips_in_view()
+    tap(lon, lat)
+    assert len(tapped) == 1 and selected == [view.by_zip[tapped[0]].state]
+
+
+def test_axis_ticks_are_round_multiples_from_zero_past_the_top():
+    from stats import MAX_TICKS, axis_ticks
+
+    assert axis_ticks(424) == (100, [0, 100, 200, 300, 400, 500])
+    assert axis_ticks(569) == (200, [0, 200, 400, 600])
+    assert axis_ticks(102.6) == (25, [0, 25, 50, 75, 100, 125])
+    assert axis_ticks(0.3) == (0.1, [0, 0.1, 0.2, 0.3])  # no float noise
+    assert axis_ticks(0) == (1, [0, 1])
+    # Counts: whole-number steps only.
+    assert axis_ticks(0.3, whole=True) == (1, [0, 1])
+    assert axis_ticks(9, whole=True) == (2, [0, 2, 4, 6, 8, 10])
+    for top in (1, 3, 7.5, 99, 1234, 25_800 * 1.1, 5e9):
+        step, ticks = axis_ticks(top)
+        assert ticks[0] == 0 and ticks[-2] < top <= ticks[-1]
+        assert len(ticks) - 1 <= MAX_TICKS
+        assert all(t == pytest.approx(i * step) for i, t in enumerate(ticks))
