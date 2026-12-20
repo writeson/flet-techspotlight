@@ -149,7 +149,7 @@ The backend application runs continuously to populate the the payments table wit
 3) The application updates the payments table every 10 seconds
 4) When it runs it creates a batch of 700 to 1000 payment records (70 to 100 a second). That update will follow this pattern:
    1) The batch size follows the time of day: ``500 + 1500 × national_activity``, where ``national_activity`` is the population-weighted 9-5 bell-curve activity across the US time zones (0 to 1), plus a random ±0.1
-   2) Each record will have an Unix Epoch timestamps that ranges randomly over the entire 10 second window
+   2) Each record's Unix epoch timestamp is the current time minus a random offset of up to the loop interval (10 seconds), drawn for each payment on its own, so payments look independent of the loop: back-to-back batches cover back-to-back stretches of time, with no gap, overlap or burst at the boundary
    3) Each record belongs to a merchant, chosen with weight ``activity_weight × (density / median density)^0.5 × zone_activity``. ``zone_activity`` is a bell curve over 9:00 to 5:00 (peak at 1pm) in the merchant's state's time zone, so the distribution follows the clock time across the united states, and denser zip codes get more payments
    4) The payment amount is whole cents from 1000 to 200000: 98% lognormal with median 2500 and sigma 0.6, 2% log-uniform from 5000 to 200000, redrawn when out of range. The mean is about 4200 cents and about 85% of payments fall between 1000 and 5000
 5) Each batch is one executemany insert, with ``PRAGMA foreign_keys=ON``

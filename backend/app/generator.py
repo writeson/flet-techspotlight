@@ -17,8 +17,10 @@ and copies its zipcode and state. Each batch follows this pattern:
   ``zone_activity`` is a Gaussian ("bell curve") over the 9-5 window in the
   merchant's state's time zone, so the wave of activity follows the clock
   across the United States.
-- ``created_at`` is a Unix epoch timestamp spread randomly across the
-  just-elapsed ``WINDOW_SECONDS`` window.
+- ``created_at`` is the current Unix time minus a random offset of up to
+  the loop interval, drawn for each payment on its own, so payments look
+  independent of the loop: consecutive batches cover back-to-back stretches
+  of time with no gap, overlap or burst at the batch boundary.
 - ``amount_cents`` runs from 1000 to 200000 and is skewed small: mostly
   lognormal around 2500 cents, with a small log-uniform tail of large
   procedures. About 85% of payments, and the mean, fall between 1000 and
@@ -60,7 +62,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 logger = logging.getLogger("heatmap-generator")
 
 POLL_SECONDS = 10.0
-WINDOW_SECONDS = 10.0  # created_at values spread across this window
 
 # 70-100 payments a second at one batch per POLL_SECONDS (10 s).
 BATCH_MIN = 700
@@ -240,6 +241,7 @@ def build_batch(
     *,
     now: datetime | None = None,
     size: int | None = None,
+    spread: float = POLL_SECONDS,
 ) -> list[dict]:
     """Generate one batch of payment rows.
 
@@ -248,12 +250,13 @@ def build_batch(
     :param now: Base moment for the window and the time-of-day weights;
         defaults to now.
     :param size: Number of rows; defaults to ``batch_size``.
+    :param spread: Seconds back from ``now`` that ``created_at`` may reach:
+        the loop interval, so each batch fills the time since the last one.
     :returns: Rows as dicts in ``payments`` column names, without ``id``.
     """
     now = now or datetime.now(timezone.utc)
     size = batch_size(rng, world.zone_population, now) if size is None else size
-    end = int(now.timestamp())
-    start = end - int(WINDOW_SECONDS)
+    end = now.timestamp()
     zone_factor = {zone: _zone_activity(zone, now) for zone in _ZONES}
     cumulative = list(
         itertools.accumulate(
@@ -263,7 +266,9 @@ def build_batch(
     chosen = rng.choices(world.merchants, cum_weights=cumulative, k=size)
     return [
         {
-            "created_at": rng.randint(start, end),
+            # Uniform over (end - spread, end], from the unrounded time, then
+            # truncated to the column's whole seconds.
+            "created_at": math.floor(end - rng.uniform(0, spread)),
             "amount_cents": draw_amount_cents(rng),
             "zipcode": merchant.zipcode,
             "state": merchant.state,
@@ -413,7 +418,7 @@ class PaymentGenerator:
             ``RETENTION_EVERY_BATCHES`` batches.
         :returns: The number of payments inserted.
         """
-        batch = build_batch(self.world, self.rng)
+        batch = build_batch(self.world, self.rng, spread=self.interval)
         await insert_payments(self.engine, batch)
         total_cents = sum(row["amount_cents"] for row in batch)
         logger.info(

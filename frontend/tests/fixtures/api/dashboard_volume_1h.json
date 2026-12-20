@@ -1,459 +1,459 @@
 {
   "as_of": 1800000000.0,
   "kpis": {
-    "count": 4321,
-    "per_second": 1.2002777777777778,
+    "count": 4320,
+    "per_second": 1.2,
     "population": 521300,
-    "sum_cents": 17725094
+    "sum_cents": 17914759
   },
-  "latest_payment_at": 1800000000,
+  "latest_payment_at": 1799999999,
   "metric": "volume",
   "state": null,
   "states": [
     {
-      "count": 3426,
+      "count": 3421,
       "population": 242000,
       "state": "NY",
-      "sum_cents": 13929549
+      "sum_cents": 14369161
     },
     {
-      "count": 888,
+      "count": 879,
       "population": 217000,
       "state": "CA",
-      "sum_cents": 3774483
+      "sum_cents": 3475178
     },
     {
-      "count": 7,
+      "count": 20,
       "population": 62300,
       "state": "WY",
-      "sum_cents": 21062
+      "sum_cents": 70420
     }
   ],
   "timeseries": [
     {
       "count": 72,
       "minute": 1799996460,
-      "sum_cents": 271603
+      "sum_cents": 238072
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799996520,
-      "sum_cents": 240077
+      "sum_cents": 247412
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799996580,
-      "sum_cents": 373742
+      "sum_cents": 239302
     },
     {
       "count": 72,
       "minute": 1799996640,
-      "sum_cents": 236732
+      "sum_cents": 311067
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799996700,
-      "sum_cents": 233032
+      "sum_cents": 271722
     },
     {
       "count": 72,
       "minute": 1799996760,
-      "sum_cents": 256728
+      "sum_cents": 223987
     },
     {
-      "count": 70,
+      "count": 72,
       "minute": 1799996820,
-      "sum_cents": 248555
+      "sum_cents": 320981
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799996880,
-      "sum_cents": 276850
+      "sum_cents": 266243
     },
     {
       "count": 72,
       "minute": 1799996940,
-      "sum_cents": 288098
+      "sum_cents": 252775
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799997000,
-      "sum_cents": 238757
+      "sum_cents": 477991
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799997060,
-      "sum_cents": 488000
+      "sum_cents": 308261
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799997120,
-      "sum_cents": 343251
+      "sum_cents": 278789
     },
     {
-      "count": 70,
+      "count": 72,
       "minute": 1799997180,
-      "sum_cents": 211960
+      "sum_cents": 243059
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799997240,
-      "sum_cents": 284180
+      "sum_cents": 326535
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799997300,
-      "sum_cents": 221631
+      "sum_cents": 231586
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799997360,
-      "sum_cents": 256491
+      "sum_cents": 240088
     },
     {
-      "count": 70,
+      "count": 72,
       "minute": 1799997420,
-      "sum_cents": 237169
+      "sum_cents": 264149
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799997480,
-      "sum_cents": 228542
+      "sum_cents": 276121
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799997540,
-      "sum_cents": 391538
+      "sum_cents": 202163
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799997600,
-      "sum_cents": 219900
+      "sum_cents": 247799
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799997660,
-      "sum_cents": 324868
+      "sum_cents": 436567
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799997720,
-      "sum_cents": 264161
+      "sum_cents": 246466
     },
     {
       "count": 72,
       "minute": 1799997780,
-      "sum_cents": 207904
+      "sum_cents": 249066
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799997840,
-      "sum_cents": 409254
+      "sum_cents": 239264
     },
     {
-      "count": 69,
+      "count": 72,
       "minute": 1799997900,
-      "sum_cents": 239999
+      "sum_cents": 418763
     },
     {
-      "count": 75,
+      "count": 72,
       "minute": 1799997960,
-      "sum_cents": 251711
+      "sum_cents": 292029
     },
     {
-      "count": 69,
+      "count": 72,
       "minute": 1799998020,
-      "sum_cents": 202344
+      "sum_cents": 244455
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799998080,
-      "sum_cents": 228321
+      "sum_cents": 213724
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799998140,
-      "sum_cents": 310831
+      "sum_cents": 290294
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799998200,
-      "sum_cents": 490254
+      "sum_cents": 194333
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799998260,
-      "sum_cents": 224578
+      "sum_cents": 325297
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799998320,
-      "sum_cents": 466211
+      "sum_cents": 339624
     },
     {
       "count": 72,
       "minute": 1799998380,
-      "sum_cents": 245456
+      "sum_cents": 205453
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799998440,
-      "sum_cents": 418931
+      "sum_cents": 342794
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799998500,
-      "sum_cents": 226562
+      "sum_cents": 293121
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799998560,
-      "sum_cents": 246930
+      "sum_cents": 269274
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799998620,
-      "sum_cents": 242480
+      "sum_cents": 229265
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799998680,
-      "sum_cents": 368820
+      "sum_cents": 232483
     },
     {
       "count": 72,
       "minute": 1799998740,
-      "sum_cents": 374089
+      "sum_cents": 566035
     },
     {
-      "count": 70,
+      "count": 72,
       "minute": 1799998800,
-      "sum_cents": 468682
+      "sum_cents": 401979
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799998860,
-      "sum_cents": 271307
+      "sum_cents": 235398
     },
     {
-      "count": 70,
+      "count": 72,
       "minute": 1799998920,
-      "sum_cents": 416141
+      "sum_cents": 429128
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799998980,
-      "sum_cents": 243232
+      "sum_cents": 262874
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799999040,
-      "sum_cents": 246507
+      "sum_cents": 367296
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799999100,
-      "sum_cents": 228918
+      "sum_cents": 403669
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799999160,
-      "sum_cents": 243006
+      "sum_cents": 214685
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799999220,
-      "sum_cents": 250291
+      "sum_cents": 221438
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799999280,
-      "sum_cents": 350419
+      "sum_cents": 241001
     },
     {
-      "count": 74,
+      "count": 72,
       "minute": 1799999340,
-      "sum_cents": 282272
+      "sum_cents": 195800
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799999400,
-      "sum_cents": 465006
+      "sum_cents": 391561
     },
     {
       "count": 72,
       "minute": 1799999460,
-      "sum_cents": 383870
+      "sum_cents": 357600
     },
     {
       "count": 72,
       "minute": 1799999520,
-      "sum_cents": 306475
+      "sum_cents": 406951
     },
     {
       "count": 72,
       "minute": 1799999580,
-      "sum_cents": 256648
+      "sum_cents": 546759
     },
     {
       "count": 72,
       "minute": 1799999640,
-      "sum_cents": 434976
+      "sum_cents": 429884
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799999700,
-      "sum_cents": 318124
+      "sum_cents": 304629
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799999760,
-      "sum_cents": 228949
+      "sum_cents": 350196
     },
     {
-      "count": 73,
+      "count": 72,
       "minute": 1799999820,
-      "sum_cents": 340465
+      "sum_cents": 295062
     },
     {
       "count": 72,
       "minute": 1799999880,
-      "sum_cents": 243193
+      "sum_cents": 256388
     },
     {
-      "count": 71,
+      "count": 72,
       "minute": 1799999940,
-      "sum_cents": 215448
+      "sum_cents": 237698
     },
     {
-      "count": 1,
+      "count": 0,
       "minute": 1800000000,
-      "sum_cents": 7433
+      "sum_cents": 0
     }
   ],
   "top_merchants": [
     {
-      "brand": "Aspen Dental",
-      "city": "Brooklyn",
-      "count": 66,
-      "id": 18,
-      "name": "Aspen Dental - Brooklyn 11201 #2",
-      "specialty": "dental",
-      "state": "NY",
-      "sum_cents": 430611
-    },
-    {
       "brand": null,
       "city": "New York",
-      "count": 51,
-      "id": 198,
-      "name": "Flores OB/GYN Associates",
-      "specialty": "women's health",
-      "state": "NY",
-      "sum_cents": 417487
-    },
-    {
-      "brand": null,
-      "city": "New York",
-      "count": 119,
+      "count": 127,
       "id": 150,
       "name": "Premier Urgent Care",
       "specialty": "urgent care",
       "state": "NY",
-      "sum_cents": 412990
+      "sum_cents": 505060
     },
     {
       "brand": null,
       "city": "New York",
-      "count": 92,
-      "id": 59,
-      "name": "Harris Chiropractic",
+      "count": 55,
+      "id": 137,
+      "name": "New York Chiropractic Center",
       "specialty": "chiropractic",
       "state": "NY",
-      "sum_cents": 406857
-    },
-    {
-      "brand": null,
-      "city": "San Francisco",
-      "count": 54,
-      "id": 76,
-      "name": "Valley Immediate Care",
-      "specialty": "urgent care",
-      "state": "CA",
-      "sum_cents": 389471
+      "sum_cents": 501201
     },
     {
       "brand": null,
       "city": "New York",
-      "count": 95,
-      "id": 95,
-      "name": "Pinecrest Orthodontics",
-      "specialty": "orthodontics",
-      "state": "NY",
-      "sum_cents": 381074
-    },
-    {
-      "brand": null,
-      "city": "New York",
-      "count": 98,
+      "count": 83,
       "id": 126,
       "name": "New York Dental Care",
       "specialty": "dental",
       "state": "NY",
-      "sum_cents": 374782
+      "sum_cents": 461074
     },
     {
       "brand": null,
       "city": "New York",
-      "count": 80,
-      "id": 152,
-      "name": "Petty Family Dentistry",
+      "count": 87,
+      "id": 111,
+      "name": "New York Urgent Care",
+      "specialty": "urgent care",
+      "state": "NY",
+      "sum_cents": 441746
+    },
+    {
+      "brand": null,
+      "city": "San Francisco",
+      "count": 93,
+      "id": 166,
+      "name": "Harbor Immediate Care",
+      "specialty": "urgent care",
+      "state": "CA",
+      "sum_cents": 416058
+    },
+    {
+      "brand": null,
+      "city": "Brooklyn",
+      "count": 41,
+      "id": 185,
+      "name": "Chandler & Graham Dental Group",
       "specialty": "dental",
       "state": "NY",
-      "sum_cents": 352008
+      "sum_cents": 410271
+    },
+    {
+      "brand": null,
+      "city": "Brooklyn",
+      "count": 42,
+      "id": 62,
+      "name": "Decker Family Dentistry",
+      "specialty": "dental",
+      "state": "NY",
+      "sum_cents": 400734
     },
     {
       "brand": null,
       "city": "New York",
-      "count": 44,
-      "id": 104,
-      "name": "Houston Physical Therapy",
-      "specialty": "physical therapy",
+      "count": 72,
+      "id": 189,
+      "name": "Clearwater Vision Center",
+      "specialty": "optometry",
       "state": "NY",
-      "sum_cents": 318841
+      "sum_cents": 369379
     },
     {
       "brand": null,
       "city": "New York",
-      "count": 53,
-      "id": 156,
-      "name": "Meadow Sports & Spine Therapy",
+      "count": 61,
+      "id": 187,
+      "name": "Simmons Physical Therapy",
       "specialty": "physical therapy",
       "state": "NY",
-      "sum_cents": 318020
+      "sum_cents": 347492
+    },
+    {
+      "brand": null,
+      "city": "New York",
+      "count": 85,
+      "id": 59,
+      "name": "Harris Chiropractic",
+      "specialty": "chiropractic",
+      "state": "NY",
+      "sum_cents": 335198
     }
   ],
   "window": 3600,
   "zip_scales": {
     "count": {
       "capped": false,
-      "high": 1896.0,
-      "low": 1.0
+      "high": 1956.0,
+      "low": 2.0
     },
     "count_per_capita": {
       "capped": false,
-      "high": 2528.0,
-      "low": 2.5
+      "high": 2608.0,
+      "low": 6.666666666666667
     },
     "volume": {
       "capped": false,
-      "high": 7308533.0,
-      "low": 3632.0
+      "high": 8001615.0,
+      "low": 7366.0
     },
     "volume_per_capita": {
       "capped": false,
-      "high": 10133240.625,
-      "low": 9080.0
+      "high": 11060131.25,
+      "low": 24553.333333333332
     }
   },
   "zips": []

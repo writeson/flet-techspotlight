@@ -11,7 +11,7 @@
     "payments": 0,
     "running": false
   },
-  "latest_payment_at": 1800000000,
+  "latest_payment_at": 1799999999,
   "merchants": 200,
   "schema_revision": "0005",
   "status": "ok"

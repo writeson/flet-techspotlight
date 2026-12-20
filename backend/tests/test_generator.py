@@ -78,7 +78,7 @@ def test_batch_rows_match_their_merchant(world):
             merchant.state,
             merchant.state_name,
         )
-        assert end - generator.WINDOW_SECONDS <= row["created_at"] <= end
+        assert end - generator.POLL_SECONDS <= row["created_at"] <= end
 
 
 def test_same_seed_same_batch(world):
@@ -163,3 +163,22 @@ def test_startup_refuses_missing_schema_or_merchants(tmp_path, reference_db):
         generator.prepare_database(unmigrated)
     with pytest.raises(generator.DatabaseNotReady, match="init_merchants.py"):
         generator.prepare_database(reference_db)
+
+
+def test_created_at_spreads_evenly_over_the_loop_interval(world):
+    """Timestamps go back up to the interval, evenly, from the exact time:
+    back-to-back batches leave no gap and pile nothing on their boundary."""
+    now = datetime(2026, 6, 1, 18, 0, 0, 500_000, tzinfo=timezone.utc)
+    rows = generator.build_batch(
+        world, random.Random(1), now=now, size=20_000, spread=4
+    )
+    end = now.timestamp()
+    stamps = [row["created_at"] for row in rows]
+    assert all(end - 4 - 1 < s <= end for s in stamps)
+    # (end - 4, end] spans parts of 5 whole seconds: half of the first and
+    # the last, all of the three between.
+    counts = {s: stamps.count(s) for s in set(stamps)}
+    first = int(end - 4)
+    assert sorted(counts) == [first + i for i in range(5)]
+    for second, expected in zip(sorted(counts), (0.5, 1, 1, 1, 0.5)):
+        assert counts[second] == pytest.approx(5000 * expected, rel=0.1)
