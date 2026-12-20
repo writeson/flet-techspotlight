@@ -147,7 +147,7 @@ The backend application runs continuously to populate the the payments table wit
 1) The backend application is an Python asyncio application
 2) The application use SqlModel (https://github.com/fastapi/sqlmodel) to interact with the database
 3) The application updates the payments table every 10 seconds
-4) When it runs it creates a batch of 500 to 2000 payment records. That update will follow this pattern:
+4) When it runs it creates a batch of 700 to 1000 payment records (70 to 100 a second). That update will follow this pattern:
    1) The batch size follows the time of day: ``500 + 1500 × national_activity``, where ``national_activity`` is the population-weighted 9-5 bell-curve activity across the US time zones (0 to 1), plus a random ±0.1
    2) Each record will have an Unix Epoch timestamps that ranges randomly over the entire 10 second window
    3) Each record belongs to a merchant, chosen with weight ``activity_weight × (density / median density)^0.5 × zone_activity``. ``zone_activity`` is a bell curve over 9:00 to 5:00 (peak at 1pm) in the merchant's state's time zone, so the distribution follows the clock time across the united states, and denser zip codes get more payments

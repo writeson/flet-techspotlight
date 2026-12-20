@@ -11,7 +11,7 @@ backend process owns one SQLite database (schema by Alembic migrations in
 
 - `backend/app/` — a FastAPI app served by uvicorn (`main.py`), with the
   payments generator running inside it as a periodic asyncio task that
-  inserts 500–2000 `payments` rows every 10 seconds, and a read-only REST
+  inserts 700–1000 `payments` rows every 10 seconds (70–100 a second), and a read-only REST
   API under `/api/v1` (`health`, `states`, `dashboard`, `activity/states`,
   `kpis`, `timeseries`, `merchants/top`; responses cached 5 s). Each payment belongs to one of 40,000
   synthetic medical `merchants` (at least one in every populated zip code;

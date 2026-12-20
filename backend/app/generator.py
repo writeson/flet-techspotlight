@@ -62,8 +62,9 @@ logger = logging.getLogger("heatmap-generator")
 POLL_SECONDS = 10.0
 WINDOW_SECONDS = 10.0  # created_at values spread across this window
 
-BATCH_MIN = 500
-BATCH_MAX = 2000
+# 70-100 payments a second at one batch per POLL_SECONDS (10 s).
+BATCH_MIN = 700
+BATCH_MAX = 1000
 BATCH_SPREAD = 0.10  # random +/- added to the time-of-day activity (0..1)
 
 # Amounts in cents: lognormal body plus a log-uniform tail, redrawn until

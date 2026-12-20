@@ -128,7 +128,7 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   (`http://127.0.0.1:8000`, OpenAPI docs at `/docs`, `GET /api/v1/health`).
   Inside the same process the generator (`generator.py`) runs as a periodic
   asyncio task, started and stopped by the app's lifespan. It inserts a
-  batch of 500–2000 payments every 10 seconds, sized by the time of day across the US. Merchants are
+  batch of 700–1000 payments every 10 seconds (70–100 a second), sized by the time of day across the US. Merchants are
   chosen by practice size, zip code density, and a bell curve over 9-5
   local business hours, so the wave of activity follows the clock across
   the United States. Amounts are whole cents from 1000 to 200000, skewed so
