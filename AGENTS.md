@@ -40,7 +40,8 @@ This is a **uv workspace** (root `pyproject.toml`) with seven members and a
 single root `uv.lock`:
 
 - `backend/app/` — the backend. `main.py` is the command line (`--host`,
-  `--port`, `--api-only`, `--no-api`, `--once` for a single batch, `--seed`
+  `--port`, `--api-only`, `--no-api`, `--once` for a single batch,
+  `--backfill MINUTES` to prefill recent payments, `--seed`
   for repeatable batches, `--retention-hours`); `api.py` the FastAPI app,
   whose lifespan starts and cancels the generator task; `generator.py` the
   batch logic and `PaymentGenerator.run_forever` (the periodic task);
@@ -74,8 +75,9 @@ single root `uv.lock`:
   override), `geometry.py` (bundled outlines, point-in-polygon, camera
   fitting), `colors.py` (palette, log-scale buckets), `app_state.py`,
   `refresh.py` (20 s polling, backoff, pause), `stats.py` (zip-code
-  distribution statistics) and `zip_stats.py` (the bottom sheet a tapped
-  zip code opens: its state's histogram, normal curve and summary).
+  distribution statistics: quartiles, rank, log-scale bins; chart axis
+  ticks) and `zip_stats.py` (the bottom sheet a tapped zip code opens: its
+  rank in its state, median-based summary and a log-binned bar chart).
   `models`, `settings`, `geometry`, `colors`, `app_state`, `refresh` and
   `stats` don't import Flet. Plus
   `[tool.flet]` build config in its `pyproject.toml`. Build output
@@ -126,6 +128,9 @@ cd backend/migrations && uv run alembic upgrade head
 # generator as a periodic task, until Ctrl-C. --once inserts one batch and exits.
 cd backend/app && uv run python main.py
 cd backend/app && uv run python main.py --once
+# Prefill the last hour of payments (only before any already there), then exit.
+# With the Docker stack up, run it in the container instead (see Gotchas).
+cd backend/app && uv run python main.py --backfill 60
 
 # Backend tests (generator, API, merchants, migrations; no census data needed)
 cd backend/tests && uv run pytest
@@ -247,6 +252,14 @@ target another file.
   iOS/Android/web app from that specifier, and flet 1.1.4 can bundle only
   3.12–3.14, so `>=3.15` fails the build. Local runs and tests still use
   the workspace's 3.15. Raise them once flet can bundle 3.15.
+- **Never write `database/heatmap_data.db` from the host while the Docker
+  backend runs.** SQLite's locks (and WAL's shared memory) don't work across
+  Docker Desktop's file sharing, so a host writer alongside the container
+  corrupts the file (it happened once: host `--backfill` against the
+  container's generator). Run writers inside the container:
+  `docker compose exec backend python backend/app/main.py --backfill 60`.
+  `main.py --backfill` refuses to run on the host while a backend answers
+  on its port.
 - **One uvicorn worker only.** The generator runs inside the FastAPI
   process, so every extra worker would insert its own batches. The API's
   engine opens SQLite read-only (`mode=ro`); only the generator writes.

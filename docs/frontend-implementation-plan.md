@@ -372,7 +372,7 @@ If the backend isn't running, the app shows "Offline" and keeps retrying
 | Change the window (5m / 15m / 1h) | All numbers and colors recompute for the new window |
 | Hover a state (desktop and web) | A tooltip shows the state name, payment count and volume in the window |
 | Tap a state (iOS and Android) | Selects it as above; the panel's first tile shows the state name with its count and volume, standing in for hover tooltips |
-| Tap a zip code drawn on the map | A bottom sheet shows how the state's zip codes are distributed (histogram, normal curve, min, max, mean, median, standard deviation) and updates with each refresh |
+| Tap a zip code drawn on the map | A bottom sheet shows where the zip code ranks in its state, the state's median, middle half, max and share with no payments, and a log-binned bar chart of its zip codes; it updates with each refresh |
 
 ## App modules
 
@@ -391,7 +391,7 @@ frontend/app/
   panel.py         # side panel: filters, KPI tiles, charts, top lists
   app_state.py     # dataclass: selected state, metric, window, paused, last update
   refresh.py       # the polling task: request → diff → page.update(); backoff
-  stats.py         # zip-code distribution: summary, histogram, normal curve
+  stats.py         # zip-code distribution: quartiles, rank, log bins; axis ticks
   zip_stats.py     # the zip-code distribution bottom sheet
   assets/geo/us_states.json
 ```
@@ -600,20 +600,32 @@ reason found while building it:
     refresh with zip codes showing 10 ms instead of 79 ms.
 - **Zip-code distribution popup.** Tapping a drawn zip code opens a
   bottom sheet (`zip_stats.py`, key `zip_stats`) for that zip code's state;
-  a tap anywhere else still selects the state under it. It shows one value
-  per zip code in the state, for the current metric and measure: the
-  number of zip codes, min, max, mean, median and population standard
-  deviation, a 12-bin histogram, the normal curve with that mean and
-  standard deviation scaled to the histogram, and markers for the mean and
-  the tapped zip code. Zip codes with an outline but no payments count as
-  0 for totals; for rates, zip codes too small to rate are left out. Totals
-  are skewed (a few busy zip codes, many quiet ones), which is why the
-  histogram is drawn under the curve, and the sheet says so when the mean
-  sits well above the median. Every refresh recomputes it while it is
-  open, sending only the sheet's controls. The statistics are in
-  `stats.py`, which doesn't import Flet. fl_chart draws a custom axis label
-  only on a tick, and ticks fall on multiples of the label spacing, so the
-  chart's axes start at 0 and run in two whole-number steps.
+  a tap anywhere else still selects the state under it. It compares the
+  zip code with the others in its state, for the current metric and
+  measure. Zip codes with an outline but no payments count as 0 for
+  totals; for rates, zip codes too small to rate are left out.
+  - **Where it stands first:** "Busier than 72% of Colorado's zip codes ·
+    #82 of 522" (equal values share a rank), or "No payments, like 375 of
+    Colorado's 522 zip codes".
+  - **Median-based numbers:** zip codes, median, middle half (25th-75th
+    percentile), max and the share with no payments. The values are
+    heavily skewed (payments follow practice size and zip-code density: a
+    few busy zip codes, many quiet ones), so the mean and standard
+    deviation would mislead and aren't shown.
+  - **A log-binned bar chart:** a "none" bar for zeros, then bins growing
+    1-2-5-10 (`stats.log_bins`; whole powers of ten beyond 12 bins),
+    empty ones kept so the bars read as one scale. Each bar is labeled
+    with its lower edge and its tooltip gives the range. The tapped zip
+    code's bar is red and the median's outlined. On a linear axis the busy
+    few squeezed everyone else into the leftmost tenth.
+  - A first version drew a normal curve over an equal-width histogram;
+    it fit this data badly (half a bell squashed against 0) and was
+    dropped.
+  - Every refresh recomputes it while it is open, sending only the
+    sheet's controls. The statistics are in `stats.py`, which doesn't
+    import Flet. fl_chart draws a custom axis label only on a tick, and
+    ticks fall on multiples of the label spacing, so the y axis uses
+    `stats.axis_ticks`.
 - **Per-capita rates.** A **Measure** toggle in the panel (key
   `per_capita`): **Total** (the default) or **Per 100k residents**.
   - Populations are 2020 census counts from `zcta_density`: a zip code's

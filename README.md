@@ -2,11 +2,42 @@
 
 ![FletTechspotlight app](docs/images/flet-techspotlight.png)
 
+A Flet 1.x demonstration app: a semi-realtime heatmap of synthetic medical
+payments across the US. A FastAPI backend generates 70–100 payments a
+second into SQLite and serves them over a REST API; the Flet app (desktop,
+web, iOS, Android) polls it every 20 s and colors a map of states and zip
+codes, with a side panel of KPIs and charts.
+
+## Contents
+
+- **Architecture**
+  - [Backend architecture](backend/docs/architecture.md): the FastAPI
+    process, the payments generator, the SQLite database, the REST API and
+    the backfill
+  - [Frontend architecture](frontend/docs/architecture.md): the Flet app's
+    modules, polling and refresh, the map, color scales, the side panel,
+    the zip-code popup and rendering performance
+  - Design references: [database design](docs/database-design.md),
+    [backend implementation plan](docs/backend-implementation-plan.md),
+    [frontend implementation plan](docs/frontend-implementation-plan.md)
+- [Project layout](#project-layout)
+- [Run the app](#run-the-app) ([uv](#uv), [Docker](#docker))
+- [Heatmap data](#heatmap-data)
+- [Reference data and SpatiaLite](#reference-data-and-spatialite)
+- [CI](#ci)
+- [Pre-commit hooks](#pre-commit-hooks)
+- [Build the app](#build-the-app): [Android](#android), [iOS](#ios),
+  [iOS simulator](#ios-simulator), [macOS](#macos), [Linux](#linux),
+  [Windows](#windows), [Web](#web)
+
 ## Project layout
 
-A uv workspace with six member projects plus a shared library. The root
-`uv.lock` pins the whole workspace; run `uv sync --project <member>` inside
-a member directory to create its environment:
+A uv workspace with seven members: six script/app projects plus the
+shared library. The root `uv.lock` pins the whole workspace. Run
+`uv sync --all-packages` from the repo root once: it installs every
+member's dependencies into the root `.venv`, which `uv run` uses from any
+member directory (plain `uv sync` installs only the dependency-free root
+project):
 
 - `frontend/app` — the Flet app; `flet run` and `flet build` are executed here
   (build output lands in `frontend/app/build/`)
@@ -20,8 +51,11 @@ a member directory to create its environment:
   database schema
 - `backend/tools` — census reference-data loaders (`init_reference_tables.py`,
   `init_zcta_population.py`, `load_state_boundaries.py`,
-  `load_zcta_boundaries.py`), the merchant generator (`init_merchants.py`)
-  and the `verify_zcta_population.py` checker
+  `load_zcta_boundaries.py`), the merchant generator (`init_merchants.py`),
+  the `verify_zcta_population.py` checker, `export_map_geometry.py` (writes
+  the app's bundled state and zip-code outlines, simplified by `coverage.py`
+  so neighboring zip codes never overlap) and `audit_dependencies.sh`
+  (pip-audit over every project's locked dependencies)
 - `backend/tests` — pytest suite for the generator, the API, the merchant
   generator and the migrations (`cd backend/tests && uv run pytest`)
 - `shared` — the `heatmap-shared` package: database location resolution
@@ -72,7 +106,22 @@ and their color scale tops out at the 99th percentile. Pick a state in the dropd
 or tap it on the map to outline it and filter the side panel (KPIs,
 per-minute chart, top zip codes, top merchants). Switch between payment count
 and dollar volume, and 5 min / 15 min / 1 h windows. AK / HI / US move the
-camera; the header has pause and light/dark mode.
+camera; the header has pause and light/dark mode. On desktop and web,
+hovering a state or zip code shows its numbers.
+
+Tap a zip code on the map (when zip codes are showing) to open a popup
+comparing it with the rest of its state, for the current metric and
+measure. It updates with every refresh while open:
+
+- where it stands: "Busier than 72% of Colorado's zip codes · #82 of 522"
+  (or "No payments, like 375 of Colorado's 522 zip codes")
+- the state's median, middle half (25th–75th percentile), max, and share
+  of zip codes with no payments
+- a bar chart of how many zip codes fall in each range, on a log scale
+  (a "none" bar, then 1, 2, 5, 10, 20, …), with the tapped zip code's bar
+  in red and the median's outlined. Payments are heavily skewed (many
+  quiet zip codes, a few busy ones), so a linear scale or a bell curve
+  would squeeze nearly everything against zero.
 
 ### uv
 
@@ -108,15 +157,27 @@ docker compose down
 - The API is published on `127.0.0.1:8000`, so the desktop app and the
   simulators work against the containerized backend too. Stop the host
   backend first; both would write to the same database.
+- **Never write the mounted database from the host while the backend
+  container runs.** SQLite's locks don't reach across Docker Desktop's file
+  sharing, so two writers corrupt it. To prefill an hour of payments with
+  the stack up, run the backfill inside the container:
+  `docker compose exec backend python backend/app/main.py --backfill 60`
+  (`main.py --backfill` refuses to run on the host while a backend answers
+  on port 8000).
 - `HEATMAP_API_PORT` and `HEATMAP_WEB_PORT` change the published ports.
+- After the stack has been stopped for a long time, the first cleanup of
+  payments older than 24 hours (5 minutes after startup) can delete
+  millions of rows and pause the generator for several minutes. Fill the
+  hole afterwards with the in-container `--backfill` above; it fills only
+  the gaps.
 
 ## Heatmap data
 
 A background asyncio service populates the SQLite database that will feed
 the Flet app's US payment heatmap (design: `docs/database-design.md`).
 
-- **Database**: `database/heatmap_data.db` (git-ignored), SQLite in WAL mode
-  so the two processes can use it concurrently.
+- **Database**: `database/heatmap_data.db` (git-ignored), SQLite in WAL mode,
+  so the API's read-only connection can read while the generator writes.
 - **Schema**: managed by Alembic migrations in `backend/migrations`; the
   SQLModel models in `shared/src/heatmap_shared/models.py` describe it.
   `merchants` holds 40,000 synthetic medical practices, at least one in
@@ -128,22 +189,36 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   (`http://127.0.0.1:8000`, OpenAPI docs at `/docs`, `GET /api/v1/health`).
   Inside the same process the generator (`generator.py`) runs as a periodic
   asyncio task, started and stopped by the app's lifespan. It inserts a
-  batch of 700–1000 payments every 10 seconds (70–100 a second), sized by the time of day across the US. Merchants are
+  batch of 700–1000 payments every 10 seconds (70–100 a second), sized by
+  the time of day across the US. Each payment's timestamp is the current
+  time minus its own random offset of up to the loop interval, so
+  payments spread evenly over time with no trace of the batches. Merchants are
   chosen by practice size, zip code density, and a bell curve over 9-5
   local business hours, so the wave of activity follows the clock across
   the United States. Amounts are whole cents from 1000 to 200000, skewed so
   most payments (and the average) fall between 1000 and 5000. Payments older
   than 24 hours are deleted (`--retention-hours`, 0 keeps everything).
-- **API side**: the backend also serves a read-only REST API
-  (`/api/v1/...`, OpenAPI docs at `http://127.0.0.1:8000/docs`) from the
-  same file, through a `mode=ro` SQLite connection. The Flet app reads
+- **API side**: the backend also serves a read-only REST API under
+  `/api/v1` (`health`, `states`, `dashboard`, `activity/states`,
+  `activity/zips`, `kpis`, `timeseries`, `merchants/top`; responses cached
+  5 s; OpenAPI docs at `http://127.0.0.1:8000/docs`) from the same file,
+  through a `mode=ro` SQLite connection. The app polls `/dashboard`, which
+  returns zip-code rows only for the states it draws (`zip_states`) plus
+  the country-wide zip color scale (`zip_scales`). The Flet app reads
   only the API; its state and zip-code outlines ship with it
   (`frontend/app/assets/geo/us_states.json` and `us_zips.json.gz`, from
   `backend/tools/export_map_geometry.py`).
+- **Backfill**: `main.py --backfill MINUTES` inserts the payments the
+  generator would have made over the last `MINUTES` wherever it made none
+  (every run of 2+ seconds without payments, except the last 10 s, which
+  a running generator is about to fill), each batch sized for its own
+  moment of the day, then exits. Safe to rerun or to run beside the
+  generator: it never doubles anything up. With the Docker stack up, run
+  it inside the container (see [Docker](#docker)).
 
 The project runs on Python 3.15 (`.python-version`). The Flet app's
 packaged builds bundle Python 3.14, the newest flet 1.1.4 supports, so
-`frontend/app` declares `requires-python = ">=3.14"`.
+`frontend/app` and `frontend/tests` declare `requires-python = ">=3.14"`.
 
 Set up a database from scratch (or after a reset), in this order:
 
@@ -162,6 +237,7 @@ uv run python init_merchants.py --count 40000 --aspen 600 --seed 42
 
 # 3. Insert one batch, then exit...
 cd ../app && uv run python main.py --once
+uv run python main.py --backfill 60    # ...or prefill the last hour, then exit
 # ...or run the backend: the API plus the generator, until Ctrl-C
 uv run python main.py                  # binds 127.0.0.1:8000 (--host, --port)
 uv run python main.py --api-only       # API without generating
@@ -180,7 +256,7 @@ upgrade deletes the old payments, which have no merchant.
 **Changing the schema**: edit the models in
 `shared/src/heatmap_shared/models.py`, then in `backend/migrations` run
 `uv sync --all-packages --reinstall-package heatmap-shared` (the shared package installs
-non-editable), `uv run alembic revision --autogenerate --rev-id 0005 -m
+non-editable), `uv run alembic revision --autogenerate --rev-id 0006 -m
 "describe the change"`, review the generated file, and
 `uv run alembic upgrade head`. Update `SCHEMA_HEAD` in
 `shared/src/heatmap_shared/schema.py` to the new revision; `backend/tests`
@@ -251,9 +327,10 @@ set `HEATMAP_DATA_DB` to target a different database.
 - **backend** — syncs the backend members, byte-compiles their sources, and
   runs the `backend/tests` suite (which builds its database with the real
   migrations and a small fixture data set; CI has no census files)
-- **frontend-tests** — runs the Flet integration suite via
-  `flet test --tests-dir .` on Ubuntu under `xvfb` (the test host
-  auto-downloads the Flutter SDK it needs)
+- **frontend-tests** — runs the Flet suite (unit and UI tests) via
+  `flet test --tests-dir .` on Ubuntu under `xvfb`, with Flutter 3.47.9
+  provisioned on PATH (`FLET_TEST_DISABLE_FVM=1`) and the flet toolchain
+  cached at `~/.flet/cache`
 
 ## Pre-commit hooks
 
@@ -267,18 +344,24 @@ versions, so no global install is needed. ty's configuration lives in the
 `uv run --project backend/tools ty check`:
 
 ```bash
-cd backend/tools
-uv sync
+uv sync --all-packages     # from the repo root
 
 # One-time: install the git hook
-uv run pre-commit install
+uv run --project backend/tools pre-commit install
 
 # Run against every tracked file (also done automatically on each commit)
-uv run pre-commit run --all-files
+uv run --project backend/tools pre-commit run --all-files
 ```
 
 Hooks auto-fix most findings (whitespace, EOF newlines, ruff lint/format);
 re-stage and re-commit if the first attempt reports modified files.
+
+On a commit, `pip-audit` runs only when the dependencies change (the root
+`uv.lock`, any `pyproject.toml`, or `backend/tools/audit_dependencies.sh`
+is staged); otherwise it shows "Skipped". `pre-commit run --all-files`, as
+CI runs it on every push, always audits, which also catches advisories
+published for dependencies that haven't changed. It needs network access
+to PyPI/OSV.
 
 ## Build the app
 
@@ -286,6 +369,22 @@ re-stage and re-commit if the first attempt reports modified files.
 
 ```bash
 cd frontend/app && flet build apk -v
+```
+
+The first build installs the Android SDK and asks to accept its licenses;
+answer `y` (or pipe `yes y |` into the command). The APK lands in
+`frontend/app/build/apk/flet-techspotlight-app.apk` (about 150 MB). Build
+output is git-ignored: attach release APKs to a GitHub release instead of
+committing them.
+
+To run it in the emulator against the backend on your Mac (the app uses
+`http://10.0.2.2:8000` there):
+
+```bash
+emulator -avd <avd-name> &                     # from $ANDROID_SDK_ROOT/emulator
+adb install -r frontend/app/build/apk/flet-techspotlight-app.apk
+adb shell monkey -p com.mycompany.flet_techspotlight_app 1
+adb exec-out screencap -p > /tmp/android.png   # optional screenshot
 ```
 
 For more details on building and signing `.apk` or `.aab`, refer to the [Android Packaging Guide](https://flet.dev/docs/publish/android/).
@@ -319,8 +418,8 @@ xcrun simctl boot "iPhone 17"
 cd frontend/app && uv run flet build ios-simulator -v
 
 # 3. Install and launch it on the booted device
-xcrun simctl install booted frontend/app/build/ios-simulator/flet-techspotlight.app
-xcrun simctl launch booted com.mycompany.flet-techspotlight
+xcrun simctl install booted frontend/app/build/ios-simulator/flet-techspotlight-app.app
+xcrun simctl launch booted com.mycompany.flet-techspotlight-app
 
 # 4. (Optional) capture a screenshot to verify what the device is showing
 xcrun simctl io booted screenshot /tmp/sim.png
@@ -332,7 +431,9 @@ There is no `Simulator.app` in Xcode 26 or later — don't go looking for it
 or assume a broken Xcode install. Apple replaced it with **DeviceHub**,
 shipped inside the Xcode bundle at
 `Xcode.app/Contents/Applications/DeviceHub.app` (alongside Instruments,
-FileMerge, etc., which all moved there too).
+FileMerge, etc., which all moved there too). Note that this is next to,
+not inside, `Xcode.app/Contents/Developer`, which `xcode-select -p`
+prints.
 
 Notes from working with it:
 
@@ -341,7 +442,7 @@ Notes from working with it:
 - To get the phone window on screen, open DeviceHub:
 
   ```bash
-  open -a "$(xcode-select -p)/Applications/DeviceHub.app"
+  open -a "$(xcode-select -p)/../Applications/DeviceHub.app"
   ```
 
 - DeviceHub does not reliably auto-open a device window on launch, even

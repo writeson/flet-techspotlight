@@ -11,7 +11,10 @@
 # The database is not in the image: ./database (built on the host, see
 # README.md) is mounted into the backend container. Don't run the host
 # backend (backend/app/main.py) while this stack is up; both would generate
-# payments into the same file.
+# payments into the same file. SQLite's locks don't work across Docker's
+# file sharing, so any host process writing the database alongside the
+# container corrupts it: run one-off writers inside the container, e.g.
+#   docker compose exec backend python backend/app/main.py --backfill 60
 
 services:
   backend:

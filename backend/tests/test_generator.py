@@ -182,3 +182,78 @@ def test_created_at_spreads_evenly_over_the_loop_interval(world):
     assert sorted(counts) == [first + i for i in range(5)]
     for second, expected in zip(sorted(counts), (0.5, 1, 1, 1, 0.5)):
         assert counts[second] == pytest.approx(5000 * expected, rel=0.1)
+
+
+def test_backfill_fills_the_window_like_the_generator(merchant_db):
+    now = datetime(2026, 6, 1, 18, 0, 0, tzinfo=timezone.utc)
+    end = int(now.timestamp())
+    total = asyncio.run(generator.backfill(merchant_db, 5, seed=2, now=now))
+    connection = sqlite3.connect(merchant_db)
+    try:
+        count, first, last = connection.execute(
+            "SELECT COUNT(*), MIN(created_at), MAX(created_at) FROM payments"
+        ).fetchone()
+        # 5 minutes but the last 10 s (the generator's next batch): 29
+        # batches of 10 s.
+        assert count == total
+        assert 29 * generator.BATCH_MIN <= count <= 29 * generator.BATCH_MAX
+        assert end - 300 <= first < end - 295 and end - 15 < last < end - 10
+        # Every 10 s gets its share: no batch-shaped gaps.
+        per_slot = dict(
+            connection.execute(
+                "SELECT (created_at - ?) / 10, COUNT(*) FROM payments GROUP BY 1",
+                (end - 300,),
+            ).fetchall()
+        )
+        assert sorted(per_slot) == list(range(29))
+    finally:
+        connection.close()
+    # Again: the window is full, so nothing more.
+    assert asyncio.run(generator.backfill(merchant_db, 5, seed=2, now=now)) == 0
+
+
+def test_find_gaps():
+    present = set(range(100, 110)) | {111} | set(range(115, 120))
+    # 110 alone is chance; 112-114 is a gap; so are both ends.
+    assert generator.find_gaps(present, 95, 125) == [
+        (95, 100), (112, 115), (120, 125)
+    ]  # fmt: skip
+    assert generator.find_gaps(set(range(0, 10)), 0, 10) == []
+
+
+def test_backfill_fills_only_the_gaps(merchant_db):
+    now = datetime(2026, 6, 1, 18, 0, 0, tzinfo=timezone.utc)
+    end = int(now.timestamp())
+    # The generator ran for the middle minute only.
+    middle = generator.build_batch(
+        generator.prepare_database(merchant_db), random.Random(9),
+        now=datetime.fromtimestamp(end - 120, timezone.utc), size=6000, spread=60,
+    )  # fmt: skip
+    asyncio.run(_insert(merchant_db, middle))
+    total = asyncio.run(generator.backfill(merchant_db, 5, seed=4, now=now))
+    connection = sqlite3.connect(merchant_db)
+    try:
+        in_middle = connection.execute(
+            "SELECT COUNT(*) FROM payments WHERE created_at BETWEEN ? AND ?",
+            (end - 180, end - 121),
+        ).fetchone()[0]
+        assert in_middle == len(middle)  # untouched
+        per_slot = dict(
+            connection.execute(
+                "SELECT (created_at - ?) / 10, COUNT(*) FROM payments GROUP BY 1",
+                (end - 300,),
+            ).fetchall()
+        )
+        assert sorted(per_slot) == list(range(29))  # both sides filled
+        # 4 of the 5 minutes, less the last 10 s: 23 batches.
+        assert 23 * generator.BATCH_MIN <= total <= 23 * generator.BATCH_MAX
+    finally:
+        connection.close()
+
+
+async def _insert(path, rows):
+    engine = generator.create_engine_for(path)
+    try:
+        await generator.insert_payments(engine, rows)
+    finally:
+        await engine.dispose()

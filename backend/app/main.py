@@ -14,6 +14,12 @@ Usage (from the repo root):
     uv run python main.py --no-api           # generator only, no API
     uv run python main.py --once             # single batch, then exit
     uv run python main.py --once --seed 7    # repeatable batch
+    uv run python main.py --backfill 60      # the last hour's payments, then exit
+
+With the Docker stack up, backfill inside its container instead
+(``docker compose exec backend python backend/app/main.py --backfill 60``): SQLite's
+locks don't reach across Docker Desktop's file sharing, so a host process
+writing the mounted database alongside the container corrupts it.
 """
 
 from __future__ import annotations
@@ -22,6 +28,9 @@ import argparse
 import asyncio
 import logging
 import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
 
 import uvicorn
 from heatmap_shared.db import db_path
@@ -30,6 +39,7 @@ from api import create_app
 from generator import (
     RETENTION_HOURS,
     DatabaseNotReady,
+    backfill,
     check_schema,
     prepare_database,
     run,
@@ -47,6 +57,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--once",
         action="store_true",
         help="insert a single batch, then exit (no API)",
+    )
+    mode.add_argument(
+        "--backfill",
+        type=float,
+        metavar="MINUTES",
+        help="insert the payments of the last MINUTES as if the generator had "
+        "been running (only before any payments already there), then exit",
     )
     mode.add_argument(
         "--no-api", action="store_true", help="run the generator alone, without the API"
@@ -81,6 +98,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def backend_running(port: int) -> bool:
+    """Whether a backend answers on ``port`` of this machine."""
+    url = f"http://127.0.0.1:{port}/api/v1/health"
+    try:
+        with urllib.request.urlopen(url, timeout=2):
+            return True
+    except urllib.error.HTTPError:
+        return True  # something answers; treat it as the backend
+    except OSError:
+        return False
+
+
+def in_container() -> bool:
+    return Path("/.dockerenv").exists()
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     logging.basicConfig(
@@ -88,6 +121,22 @@ def main(argv: list[str] | None = None) -> None:
     )
     path = db_path()
     try:
+        if args.backfill is not None:
+            if args.backfill <= 0:
+                sys.exit("--backfill needs a positive number of minutes")
+            # Inside the container, the backend's process shares this
+            # kernel and SQLite's locks work; from the host they may not.
+            if not in_container() and backend_running(args.port):
+                sys.exit(
+                    f"A backend is running on port {args.port}. Writing the "
+                    "database from here at the same time can corrupt it when "
+                    "that backend runs in Docker. Backfill inside its "
+                    "container instead:\n\n"
+                    f"    docker compose exec backend python backend/app/main.py --backfill {args.backfill:g}\n\n"
+                    "or stop the backend first."
+                )
+            asyncio.run(backfill(path, args.backfill, seed=args.seed))
+            return
         if args.once or args.no_api:
             asyncio.run(
                 run(

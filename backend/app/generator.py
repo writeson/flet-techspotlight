@@ -510,3 +510,105 @@ async def run(
             await generator.run_forever()
     finally:
         await engine.dispose()
+
+
+def find_gaps(
+    seconds: set[int], start: int, end: int, *, min_seconds: int = 2
+) -> list[tuple[int, int]]:
+    """The empty stretches ``[a, b)`` of whole seconds in ``[start, end)``.
+
+    :param seconds: The seconds that already have payments.
+    :param min_seconds: Shorter runs of empty seconds are not gaps: at
+        70-100 payments a second, a lone empty second is just chance.
+    """
+    gaps: list[tuple[int, int]] = []
+    run_start: int | None = None
+    for second in range(start, end + 1):
+        empty = second < end and second not in seconds
+        if empty and run_start is None:
+            run_start = second
+        elif not empty and run_start is not None:
+            if second - run_start >= min_seconds:
+                gaps.append((run_start, second))
+            run_start = None
+    return gaps
+
+
+async def backfill(
+    path: Path,
+    minutes: float,
+    *,
+    seed: int | None = None,
+    interval: float = POLL_SECONDS,
+    now: datetime | None = None,
+) -> int:
+    """Insert the payments the generator would have made over the last
+    ``minutes`` wherever it made none, then return how many were inserted.
+
+    Every gap (``find_gaps``: a run of seconds without payments, as when the
+    generator wasn't running) gets one batch per ``interval``, sized and
+    weighted for its own moment of the day (``build_batch`` with that moment
+    as ``now``), so it looks like the generator had been running. Seconds
+    that already have payments are left alone, so running it twice, or
+    while the generator runs, never doubles anything up. The last
+    ``interval`` is left alone too: a running generator's next batch is
+    about to fill it, and filling it first would double it.
+
+    :param path: Database path.
+    :param minutes: How far back to fill.
+    :param seed: Seed for repeatable batches; random when None.
+    :param interval: Seconds per batch, as in the running generator.
+    :param now: The end of the window; defaults to now.
+    :raises DatabaseNotReady: When the database can't be used.
+    """
+    world = prepare_database(path)
+    rng = random.Random(seed)
+    now_seconds = math.floor((now or datetime.now(timezone.utc)).timestamp())
+    start = now_seconds - round(minutes * 60)
+    end = now_seconds - math.ceil(interval)
+    engine = create_engine_for(path)
+    try:
+        async with engine.connect() as connection:
+            result = await connection.execute(
+                text(
+                    "SELECT DISTINCT created_at FROM payments "
+                    "WHERE created_at >= :start AND created_at < :end"
+                ),
+                {"start": start, "end": end},
+            )
+            seconds = {row[0] for row in result}
+        gaps = find_gaps(seconds, start, end)
+        total = 0
+        for gap_start, gap_end in gaps:
+            moment = float(gap_start)
+            while moment < gap_end:
+                step = min(interval, gap_end - moment)
+                moment += step
+                rows = build_batch(
+                    world,
+                    rng,
+                    now=datetime.fromtimestamp(moment, timezone.utc),
+                    spread=step,
+                )
+                if step < interval:  # a short stretch: its share of a batch
+                    rows = rows[: round(len(rows) * step / interval)]
+                rows = [r for r in rows if gap_start <= r["created_at"] < gap_end]
+                await insert_payments(engine, rows)
+                total += len(rows)
+            logger.info(
+                "filled %s to %s: %d payments so far",
+                datetime.fromtimestamp(gap_start, timezone.utc).isoformat(),
+                datetime.fromtimestamp(gap_end, timezone.utc).isoformat(),
+                total,
+            )
+        filled = sum(b - a for a, b in gaps)
+        logger.info(
+            "backfilled %d payments into %d gap(s), %g of the last %g minutes",
+            total,
+            len(gaps),
+            round(filled / 60, 1),
+            minutes,
+        )
+        return total
+    finally:
+        await engine.dispose()

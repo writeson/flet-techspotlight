@@ -555,41 +555,53 @@ def test_camera_chips_move_to_the_top_on_narrow_maps():
 # --- zip-code distribution popup ----------------------------------------------
 
 
-def test_summary_and_histogram():
+def test_summary_uses_quartiles_and_counts_the_zeros():
     import stats
 
-    values = [0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 4.0, 22.0]
+    values = [0.0, 0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 7.0, 12.0, 95.0]
     summary = stats.summarize(values)
     assert summary is not None
-    assert (summary.count, summary.minimum, summary.maximum) == (10, 0, 22)
-    assert summary.mean == pytest.approx(4.0)
-    assert summary.median == 2.0
-    assert summary.std == pytest.approx(
-        37.2**0.5
-    )  # population: sum of squares 372 / 10
-    bins = stats.histogram(values, bins=11)
-    assert [b.count for b in bins] == [3, 5, 1, 0, 0, 0, 0, 0, 0, 0, 1]
-    assert (bins[0].low, bins[-1].high) == (0, pytest.approx(22))
-    assert stats.summarize([]) is None and stats.histogram([]) == []
-    # All the same: one bin, no curve.
-    same = stats.summarize([5.0, 5.0])
-    assert same is not None and stats.histogram([5.0, 5.0])[0].count == 2
-    assert stats.normal_curve(same, 5, 6, 1) == []
+    assert (summary.count, summary.minimum, summary.maximum) == (10, 0, 95)
+    assert summary.median == 2.5
+    assert (summary.lower_quartile, summary.upper_quartile) == (1.25, 6.25)
+    assert summary.zero_share == 0.2
+    assert stats.summarize([]) is None
+    one = stats.summarize([5.0])
+    assert one is not None and one.median == one.lower_quartile == 5
 
 
-def test_normal_curve_is_scaled_to_the_histogram():
+def test_standing_ranks_ties_together():
     import stats
 
-    summary = stats.Summary(count=100, minimum=0, maximum=20, mean=10, median=10, std=2)
-    curve = stats.normal_curve(summary, 0, 20, bin_width=1)
-    assert len(curve) == stats.CURVE_POINTS
-    peak_x, peak_y = max(curve, key=lambda p: p[1])
-    assert peak_x == pytest.approx(10)
-    # 100 values in bins 1 wide: about 100 / (2 * sqrt(2 pi)) at the mean.
-    assert peak_y == pytest.approx(19.947, abs=1e-3)
-    # The area under it is about the number of values.
-    step = 20 / (stats.CURVE_POINTS - 1)
-    assert sum(y for _, y in curve) * step == pytest.approx(100, rel=0.01)
+    values = [0.0, 1.0, 3.0, 3.0, 8.0]
+    assert stats.standing(values, 3.0) == stats.Standing(
+        rank=2, count=5, below_share=0.4
+    )
+    assert stats.standing(values, 8.0).rank == 1
+    assert stats.standing(values, 0.0).below_share == 0
+
+
+def test_log_bins_widen_1_2_5_with_zeros_apart():
+    import stats
+
+    assert stats.log_edges(1, 95, whole=True) == [1, 2, 5, 10, 20, 50, 100]
+    assert stats.log_edges(1.9, 556) == [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
+    assert stats.log_edges(3, 3, whole=True) == [2, 5]  # one bin holding 3
+    assert stats.log_edges(0.42, 0.42) == [0.2, 0.5]
+    assert stats.log_edges(0.3, 0.9, whole=True) == [1, 2]  # counts start at 1
+    # Too many 1-2-5 bins: whole powers of ten instead.
+    wide = stats.log_edges(0.004, 30_000)
+    assert wide == [0.001, 0.01, 0.1, 1, 10, 100, 1000, 10_000, 100_000]
+    bins = stats.log_bins([0, 0, 0, 1, 1, 2, 3, 4, 7, 12, 40, 95], whole=True)
+    assert [(b.low, b.high, b.count) for b in bins] == [
+        (0, 0, 3), (1, 2, 2), (2, 5, 3), (5, 10, 1), (10, 20, 1), (20, 50, 1),
+        (50, 100, 1),
+    ]  # fmt: skip
+    assert bins[0].is_zero and bins[0].holds(0) and not bins[1].holds(0)
+    assert bins[2].holds(4.99) and not bins[2].holds(5)
+    assert stats.log_bins([]) == [] and stats.log_bins([0.0])[0].count == 1
+    # Empty bins stay, so the bars read as one scale.
+    assert [b.count for b in stats.log_bins([1, 60], whole=True)] == [1, 0, 0, 0, 0, 1]
 
 
 def test_zip_values_count_quiet_zip_codes_as_zero_but_dont_rate_them():
@@ -626,10 +638,33 @@ def test_zip_stats_popup_describes_the_tapped_zip_codes_state():
     assert sheet.subtitle.value is not None
     assert sheet.subtitle.value.startswith(f"{code} · ")
     numbers = {c.controls[0].value: c.controls[1].value for c in sheet.numbers.controls}
+    assert list(numbers) == ["Zip codes", "Median", "Middle half", "Max", "No payments"]
     assert numbers["Zip codes"] == f"{len(codes):,}"
-    assert numbers["Min"] == "0"  # most zip codes have no payments in a fixture
-    # Histogram, normal curve, mean, this zip code.
-    assert len(sheet.chart.data_series) == 4
+    # The fixture's few payments leave most zip codes at 0.
+    assert numbers["Median"] == "0" and numbers["No payments"].endswith("%")
+    assert sheet.standing.value is not None
+    assert sheet.standing.value.startswith("Busier than ")
+    assert sheet.standing.value.endswith(f" of {len(codes):,}")
+    # One bar per log bin, "none" first; the tapped zip code's bar is red
+    # and the median's (none) outlined.
+    groups = sheet.chart.groups
+    labels = [
+        label.label.value for label in sheet.chart.bottom_axis.labels
+    ]  # ty: ignore[possibly-missing-attribute, unresolved-attribute]
+    assert labels[0] == "none" and len(groups) == len(labels) > 2
+    rods = [group.rods[0] for group in groups]
+    assert sum(rod.color == "red" for rod in rods) == 1
+    assert rods[0].border_side is not None
+    assert sum(rod.to_y for rod in rods) == len(codes)
+    # A zip code with no payments says so instead of a rank.
+    quiet = next(c for c in codes if c not in rows)
+    sheet.show(
+        zip_code=quiet, state="CA", state_name="California", city="X",
+        codes=codes, rows=rows, metric="count", per_capita=False,
+    )  # fmt: skip
+    assert sheet.standing.value is not None
+    assert sheet.standing.value.startswith("No payments, like ")
+    assert rods[0].color != "red" and sheet.chart.groups[0].rods[0].color == "red"
     # A state without data: no numbers, a message instead of the chart.
     sheet.show(
         zip_code=code, state="CA", state_name="California", city="X",

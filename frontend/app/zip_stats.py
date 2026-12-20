@@ -1,8 +1,10 @@
-"""The zip-code distribution popup: tap a zip code on the map to see how
-the zip codes of its state spread for the current metric, as a histogram
-with the fitted normal curve over it, and their min, max, mean, median and
-standard deviation. ``HeatmapApp`` recomputes it on every refresh while it
-is open. The statistics themselves are in ``stats.py``.
+"""The zip-code distribution popup: tap a zip code on the map to see where
+it stands among the zip codes of its state for the current metric (its rank
+and the share it beats), their median, middle half, maximum and share with
+no payments, and a bar chart of how many zip codes fall in each log-scale
+bin, with the tapped zip code's bar and the median's marked. ``HeatmapApp``
+recomputes it on every refresh while it is open. The statistics themselves
+are in ``stats.py``.
 """
 
 from __future__ import annotations
@@ -14,19 +16,11 @@ import flet_charts as fch
 
 from colors import format_value
 from models import Metric, ZipActivity
-from stats import (
-    Summary,
-    axis_ticks,
-    histogram,
-    normal_curve,
-    summarize,
-    zip_values,
-)
+from stats import Bin, Summary, axis_ticks, log_bins, standing, summarize, zip_values
 
-HISTOGRAM_COLOR = ft.Colors.PRIMARY
-CURVE_COLOR = ft.Colors.ORANGE
-MEAN_COLOR = ft.Colors.ON_SURFACE_VARIANT
+BAR_COLOR = ft.Colors.PRIMARY
 TAPPED_COLOR = ft.Colors.RED
+MEDIAN_BORDER = ft.Colors.ON_SURFACE
 
 
 class ZipStatsSheet:
@@ -40,41 +34,36 @@ class ZipStatsSheet:
             key="zip_stats_title", theme_style=ft.TextThemeStyle.TITLE_MEDIUM
         )
         self.subtitle = ft.Text(key="zip_stats_zip", size=13)
+        self.standing = ft.Text(
+            key="zip_stats_standing", size=14, weight=ft.FontWeight.W_600
+        )
         self.numbers = ft.Row(
             key="zip_stats_numbers", wrap=True, spacing=16, run_spacing=6
         )
         self.empty = ft.Text(
             "No zip codes to measure yet.", key="zip_stats_empty", visible=False
         )
-        self.chart = fch.LineChart(
+        self.chart = fch.BarChart(
             height=200,
-            min_y=0,
-            interactive=False,
+            interactive=True,
             left_axis=fch.ChartAxis(label_size=36),
             bottom_axis=fch.ChartAxis(label_size=24),
-            horizontal_grid_lines=fch.ChartGridLines(
-                color=ft.Colors.with_opacity(0.15, ft.Colors.ON_SURFACE), width=1
-            ),
         )
         self.key = ft.Row(
             [
-                _swatch(HISTOGRAM_COLOR, "Zip codes"),
-                _swatch(CURVE_COLOR, "Normal curve"),
-                _swatch(MEAN_COLOR, "Mean"),
-                _swatch(TAPPED_COLOR, "This zip code"),
+                _swatch("Zip codes", BAR_COLOR),
+                _swatch("This zip code's bar", TAPPED_COLOR),
+                _swatch("The median's bar", None),
             ],
             wrap=True,
             spacing=14,
         )
-        self.note = ft.Text(
-            size=11,
-            italic=True,
-            color=ft.Colors.ON_SURFACE_VARIANT,
-        )
+        self.note = ft.Text(size=11, italic=True, color=ft.Colors.ON_SURFACE_VARIANT)
         self.body = ft.Column(
             [
                 self.title,
                 self.subtitle,
+                self.standing,
                 self.numbers,
                 self.empty,
                 self.chart,
@@ -141,6 +130,8 @@ class ZipStatsSheet:
             if mine is not None
             else "too few residents to rate"
         )
+        self.standing.value = _standing_text(values, mine, state_name)
+        self.standing.visible = bool(self.standing.value)
         self.empty.visible = summary is None
         self.chart.visible = self.key.visible = summary is not None
         if summary is None:
@@ -151,7 +142,7 @@ class ZipStatsSheet:
             _number(label, text)
             for label, text in _summary_texts(summary, metric, per_capita)
         ]
-        self.note.value = _note(summary, per_capita)
+        self.note.value = _note(per_capita)
         self._draw(values, summary, mine, metric, per_capita)
 
     def _draw(
@@ -162,69 +153,81 @@ class ZipStatsSheet:
         metric: Metric,
         per_capita: bool,
     ) -> None:
-        bins = histogram(values)
-        low, high = bins[0].low, bins[-1].high
-        width = bins[0].high - bins[0].low
-        curve = normal_curve(summary, low, high, width)
-        top = max(
-            max(b.count for b in bins),
-            max((y for _, y in curve), default=0),
-        )
+        # Counts are whole; volumes (cents) and rates aren't.
+        whole = metric == "count" and not per_capita
+        bins = log_bins(values, whole=whole)
+        top = max(b.count for b in bins)
         # fl_chart draws a custom axis label only on one of its ticks,
         # which fall on multiples of the label spacing (``axis_ticks``).
-        # Every value is a count, volume or rate, so the x axis starts at 0.
-        y_step, y_ticks = axis_ticks(top * 1.08, whole=True)
-        top_y = y_ticks[-1]
-        x_step, x_ticks = axis_ticks(high, whole=not per_capita)
-        outline: list[tuple[float, float]] = [(low, 0)]
-        for b in bins:
-            outline += [(b.low, b.count), (b.high, b.count)]
-        outline.append((high, 0))
-        series = [
-            fch.LineChartData(
-                points=_points(outline),
-                color=HISTOGRAM_COLOR,
-                stroke_width=1.5,
-                below_line_bgcolor=ft.Colors.with_opacity(0.25, HISTOGRAM_COLOR),
-            ),
-            _vertical(summary.mean, top_y, MEAN_COLOR),
-        ]
-        if curve:
-            series.insert(
-                1,
-                fch.LineChartData(
-                    points=_points(curve), color=CURVE_COLOR, stroke_width=2.5
-                ),
+        step, ticks = axis_ticks(top * 1.08, whole=True)
+        width = max(8.0, min(28.0, 300 / len(bins)))
+        self.chart.max_y = ticks[-1]
+        self.chart.groups = [
+            fch.BarChartGroup(
+                x=i,
+                rods=[
+                    fch.BarChartRod(
+                        to_y=b.count,
+                        width=width,
+                        color=TAPPED_COLOR
+                        if mine is not None and b.holds(mine)
+                        else BAR_COLOR,
+                        border_radius=2,
+                        border_side=ft.BorderSide(2, MEDIAN_BORDER)
+                        if b.holds(summary.median)
+                        else None,
+                        tooltip=f"{_range_text(b, metric, per_capita, whole)}: "
+                        f"{b.count:,} zip code{'' if b.count == 1 else 's'}",
+                    )
+                ],
             )
-        if mine is not None:
-            series.append(_vertical(mine, top_y, TAPPED_COLOR, dashed=False))
-        self.chart.data_series = series
-        self.chart.min_x, self.chart.max_x = 0, x_ticks[-1]
-        self.chart.max_y = top_y
+            for i, b in enumerate(bins)
+        ]
         self.chart.horizontal_grid_lines = fch.ChartGridLines(
-            interval=y_step,
+            interval=step,
             color=ft.Colors.with_opacity(0.15, ft.Colors.ON_SURFACE),
             width=1,
         )
         self.chart.left_axis = fch.ChartAxis(
             label_size=36,
-            label_spacing=y_step,
+            label_spacing=step,
             labels=[
                 fch.ChartAxisLabel(value=v, label=ft.Text(f"{v:,.0f}", size=10))
-                for v in y_ticks
+                for v in ticks
             ],
         )
+        # Each bar is labeled with its lower edge (its tooltip has the
+        # range): ranges don't fit under narrow bars.
         self.chart.bottom_axis = fch.ChartAxis(
             label_size=24,
-            label_spacing=x_step,
             labels=[
                 fch.ChartAxisLabel(
-                    value=v,
-                    label=ft.Text(format_value(v, metric, per_capita), size=10),
+                    value=i,
+                    label=ft.Text(
+                        "none"
+                        if b.is_zero
+                        else format_value(b.low, metric, per_capita),
+                        size=9,
+                    ),
                 )
-                for v in x_ticks
+                for i, b in enumerate(bins)
             ],
         )
+
+
+def _standing_text(values: list[float], mine: float | None, state_name: str) -> str:
+    if mine is None or not values:
+        return ""
+    if mine == 0:
+        zeros = sum(1 for v in values if v == 0)
+        return (
+            f"No payments, like {zeros:,} of {state_name}'s {len(values):,} zip codes"
+        )
+    where = standing(values, mine)
+    return (
+        f"Busier than {round(where.below_share * 100)}% of {state_name}'s zip "
+        f"codes · #{where.rank:,} of {where.count:,}"
+    )
 
 
 def _summary_texts(
@@ -235,26 +238,39 @@ def _summary_texts(
 
     return [
         ("Zip codes", f"{summary.count:,}"),
-        ("Min", fmt(summary.minimum)),
-        ("Max", fmt(summary.maximum)),
-        ("Mean", fmt(summary.mean)),
         ("Median", fmt(summary.median)),
-        ("Std dev", fmt(summary.std)),
+        (
+            "Middle half",
+            f"{fmt(summary.lower_quartile)}–{fmt(summary.upper_quartile)}",
+        ),
+        ("Max", fmt(summary.maximum)),
+        ("No payments", f"{round(summary.zero_share * 100)}%"),
     ]
 
 
-def _note(summary: Summary, per_capita: bool) -> str:
+def _range_text(b: Bin, metric: Metric, per_capita: bool, whole: bool) -> str:
+    if b.is_zero:
+        return "No payments"
+    if whole:  # whole counts: [2, 5) is 2-4
+        low, high = int(b.low), int(b.high) - 1
+        text = f"{low:,}" if low == high else f"{low:,}–{high:,}"
+        return f"{text} payment{'' if high == 1 else 's'}"
+    low = format_value(b.low, metric, per_capita)
+    high = format_value(b.high, metric, per_capita)
+    return f"{low} to under {high}"
+
+
+def _note(per_capita: bool) -> str:
     left = (
         "Zip codes with too few residents to rate are left out. "
         if per_capita
         else "Zip codes without payments count as 0. "
     )
-    if summary.std > 0 and summary.mean - summary.median > 0.25 * summary.std:
-        return left + (
-            "The values are skewed (mean well above the median): a few busy "
-            "zip codes, many quiet ones, so the normal curve fits loosely."
-        )
-    return left + "The normal curve uses the mean and standard deviation above."
+    return left + (
+        "Bars widen 1-2-5-10 to the right (a log scale), so the many quiet zip "
+        "codes and the few busy ones both fit; each runs from its label to the "
+        "next. Tap or hover a bar for its range."
+    )
 
 
 def _number(label: str, value: str) -> ft.Control:
@@ -268,27 +284,13 @@ def _number(label: str, value: str) -> ft.Control:
     )
 
 
-def _swatch(color: ft.ColorValue, label: str) -> ft.Control:
-    return ft.Row(
-        [
-            ft.Container(width=14, height=4, bgcolor=color, border_radius=2),
-            ft.Text(label, size=11),
-        ],
-        spacing=4,
-        tight=True,
+def _swatch(label: str, color: ft.ColorValue | None) -> ft.Control:
+    """A small bar: filled, or outlined like the median's bar."""
+    box = ft.Container(
+        width=12,
+        height=12,
+        border_radius=2,
+        bgcolor=color,
+        border=None if color else ft.Border.all(2, MEDIAN_BORDER),
     )
-
-
-def _points(xy: Iterable[tuple[float, float]]) -> list[fch.LineChartDataPoint]:
-    return [fch.LineChartDataPoint(x=x, y=y) for x, y in xy]
-
-
-def _vertical(
-    x: float, top: float, color: ft.ColorValue, *, dashed: bool = True
-) -> fch.LineChartData:
-    return fch.LineChartData(
-        points=_points([(x, 0), (x, top)]),
-        color=color,
-        stroke_width=2,
-        dash_pattern=[5, 4] if dashed else None,
-    )
+    return ft.Row([box, ft.Text(label, size=11)], spacing=4, tight=True)

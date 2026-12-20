@@ -149,3 +149,25 @@ def test_cli_exits_with_instructions(tmp_path, monkeypatch):
         main.main([])
     with pytest.raises(SystemExit):
         main.main(["--once", "--api-only"])  # mutually exclusive
+
+
+def test_cli_backfill_refuses_while_a_backend_runs(merchant_db, monkeypatch):
+    monkeypatch.setenv("HEATMAP_DATA_DB", str(merchant_db))
+    monkeypatch.setattr(main, "in_container", lambda: False)
+    monkeypatch.setattr(main, "backend_running", lambda port: True)
+    with pytest.raises(SystemExit, match="docker compose exec backend"):
+        main.main(["--backfill", "5"])
+    assert payment_count(merchant_db) == 0
+    # Inside the container, the same backend is no reason to stop.
+    monkeypatch.setattr(main, "in_container", lambda: True)
+    main.main(["--backfill", "1", "--seed", "1"])
+    assert payment_count(merchant_db) > 0
+
+
+def test_backend_running_is_false_on_a_free_port():
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    assert not main.backend_running(port)
