@@ -1,4 +1,4 @@
-"""The polling loop: refresh every 20 s, back off on failure, never overlap.
+"""The polling loop: refresh every 5 s, back off on failure, never overlap.
 
 ``Refresher.run`` loops until cancelled. Each pass calls ``refresh()``
 (which fetches and redraws, returning whether it worked), then waits:

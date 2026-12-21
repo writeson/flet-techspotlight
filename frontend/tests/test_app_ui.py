@@ -78,22 +78,22 @@ async def test_picking_a_state_filters_the_panel(flet_app: ftt.FletTestApp, api)
 
 
 async def test_metric_toggle_changes_the_legend_units(flet_app: ftt.FletTestApp, api):
-    # The map starts on the states view.
-    await wait_for_text(flet_app, r"payments per state$")
+    # The map starts on the 3-digit zip area view.
+    await wait_for_text(flet_app, r"payments per 3-digit zip area$")
     tester = flet_app.tester
     await tester.tap(await tester.find_by_text("$ Volume"))
-    await wait_for_text(flet_app, r"^\$.* per state$")
+    await wait_for_text(flet_app, r"^\$.* per 3-digit zip area$")
     assert dashboard_requests(api)[-1]["metric"] == "volume"
     await tester.tap(await tester.find_by_text("Count"))
-    await wait_for_text(flet_app, r"payments per state$")
+    await wait_for_text(flet_app, r"payments per 3-digit zip area$")
 
 
-async def test_map_starts_on_states_and_shows_zip_codes_for_a_state(
+async def test_map_starts_on_3_digit_areas_and_shows_zip_codes_for_a_state(
     flet_app: ftt.FletTestApp, api
 ):
-    # Zoomed out to the whole country: states, and a hint.
+    # Zoomed out to the whole country: 3-digit zip areas, and a hint.
     await wait_for_text(flet_app, "^Zoom in or pick a state to see zip codes$")
-    await wait_for_text(flet_app, r"payments per state$")
+    await wait_for_text(flet_app, r"payments per 3-digit zip area$")
     await wait_for_text(flet_app, "^Top states by payments$")
     # There is no manual switch any more.
     assert (await flet_app.tester.find_by_key("level")).count == 0
@@ -105,16 +105,16 @@ async def test_map_starts_on_states_and_shows_zip_codes_for_a_state(
 
 
 async def test_per_capita_toggle(flet_app: ftt.FletTestApp, api):
-    await wait_for_text(flet_app, r"payments per state$")
+    await wait_for_text(flet_app, r"payments per 3-digit zip area$")
     tester = flet_app.tester
     before = len(dashboard_requests(api))
     await tester.tap(await tester.find_by_text("Per 100k residents"))
-    await wait_for_text(flet_app, r"payments per 100k residents, by state$")
+    await wait_for_text(flet_app, r"payments per 100k residents, by 3-digit zip area$")
     await wait_for_text(flet_app, "^Top states by payments per 100k residents$")
     # Populations come with the data, so the switch doesn't refetch.
     assert len(dashboard_requests(api)) == before
     await tester.tap(await tester.find_by_text("Total"))
-    await wait_for_text(flet_app, r"payments per state$")
+    await wait_for_text(flet_app, r"payments per 3-digit zip area$")
 
 
 async def test_offline_then_recovers(flet_app: ftt.FletTestApp, api: StubApi):
@@ -122,7 +122,7 @@ async def test_offline_then_recovers(flet_app: ftt.FletTestApp, api: StubApi):
     tester = flet_app.tester
     api.stop()
     try:
-        # A filter change refreshes at once instead of waiting 20 s.
+        # A filter change refreshes at once instead of waiting 5 s.
         await tester.tap(await tester.find_by_text("5m"))
         await wait_for_text(flet_app, "^Offline · last updated")
         # The last data stays on screen.

@@ -217,6 +217,31 @@ def test_dashboard_zips_only_for_the_states_asked(client):
     assert none["zip_scales"] == some["zip_scales"]
 
 
+def test_dashboard_prefixes_total_their_zip_codes(client, payments_db):
+    zips = client.get("/api/v1/activity/zips", params={"window": 3600}).json()["zips"]
+    body = client.get(
+        "/api/v1/dashboard", params={"window": 3600, "state": "CA"}
+    ).json()
+    expected: dict[str, list[int]] = {}
+    for row in zips:
+        entry = expected.setdefault(row["zipcode"][:3], [0, 0])
+        entry[0] += row["count"]
+        entry[1] += row["sum_cents"]
+    prefixes = body["prefixes"]
+    # The whole country whatever the selected state, busiest first.
+    assert {p["prefix"]: [p["count"], p["sum_cents"]] for p in prefixes} == expected
+    assert [p["count"] for p in prefixes] == sorted(
+        (p["count"] for p in prefixes), reverse=True
+    )
+    populations: dict[str, int] = {}
+    for zcta, population in sql(
+        payments_db, "SELECT zcta5, population FROM zcta_density"
+    ):
+        populations[zcta[:3]] = populations.get(zcta[:3], 0) + population
+    for row in prefixes:
+        assert row["population"] == populations[row["prefix"]]
+
+
 def _app_scale(values, cap=None):
     """The app's ColorScale.from_values (frontend/app/colors.py)."""
     nonzero = sorted(v for v in values if v is not None and v > 0)

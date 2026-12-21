@@ -2,7 +2,7 @@
 backend API.
 
 The app never opens the database. It polls ``GET /api/v1/dashboard`` every
-20 s (``refresh.py``) and redraws the map (``heatmap.py``) and the side
+5 s (``refresh.py``) and redraws the map (``heatmap.py``) and the side
 panel (``panel.py``). Start the backend first:
 
     cd backend/app && uv run python main.py
@@ -18,8 +18,8 @@ import flet as ft
 
 from api_client import ApiClient, ApiError
 from app_state import AppState, now, status_text
-from geometry import load_states, load_zips
-from heatmap import HeatmapView
+from geometry import load_prefixes, load_states, load_zips
+from heatmap import HeatmapView, prefix_name
 from models import Metric
 from panel import Panel
 from refresh import Refresher
@@ -45,9 +45,10 @@ class HeatmapApp:
         self.map = HeatmapView(
             shapes,
             load_zips(),
+            load_prefixes(),
             on_select=self.select,
             on_view_change=self._view_changed,
-            on_zip_tap=self.show_zip_stats,
+            on_details=self.show_details,
             dark=self.state.dark,
         )
         #: The states whose zip codes the data on hand covers.
@@ -235,7 +236,7 @@ class HeatmapApp:
 
     def _view_changed(self) -> None:
         """The map now draws zip codes of states the data doesn't cover:
-        refresh now rather than in up to 20 s."""
+        refresh now rather than in up to 5 s."""
         if not self.map.zip_states_needed <= self.zip_states_loaded:
             self.refresher.wake()
 
@@ -248,6 +249,7 @@ class HeatmapApp:
                 board.activity_by_zip(),
                 per_capita=self.state.per_capita,
                 zip_scales=board.zip_scales,
+                prefix_activity=board.activity_by_prefix(),
             )
             self.panel.show(
                 board,
@@ -258,9 +260,8 @@ class HeatmapApp:
                 brand=self.state.brand,
                 per_capita=self.state.per_capita,
             )
-            if self.zip_stats.is_open:
-                assert self.zip_stats.zip is not None
-                self._fill_zip_stats(self.zip_stats.zip)
+            if self.zip_stats.area is not None:
+                self._fill_details(*self.zip_stats.area)
         self.show_status()
 
     def show_status(self) -> None:
@@ -289,26 +290,46 @@ class HeatmapApp:
         else:
             self.banner.visible = False
 
-    def _fill_zip_stats(self, zip_code: str) -> None:
-        shape = self.map.by_zip[zip_code]
+    def _fill_details(self, kind: str, code: str) -> None:
+        """A zip code among its state's; a 3-digit area among the country's."""
+        metric, per_capita = self.state.metric, self.state.per_capita
+        if kind == "prefix":
+            prefix = self.map.by_prefix[code]
+            self.zip_stats.show(
+                kind=kind,
+                code=code,
+                name=prefix_name(prefix),
+                group="United States",
+                group_possessive="the country's",
+                noun="3-digit zip area",
+                codes=self.map.by_prefix,
+                rows=self.map.prefix_activity,
+                metric=metric,
+                per_capita=per_capita,
+            )
+            return
+        shape = self.map.by_zip[code]
+        state_name = self.map.by_abbr[shape.state].name
         self.zip_stats.show(
-            zip_code=zip_code,
-            state=shape.state,
-            state_name=self.map.by_abbr[shape.state].name,
-            city=shape.city,
+            kind=kind,
+            code=code,
+            name=f"{code} · {shape.city}",
+            group=state_name,
+            group_possessive=f"{state_name}'s",
+            noun="zip code",
             codes=self.map.zips_by_state.get(shape.state, ()),
             rows=self.map.zip_activity,
-            metric=self.state.metric,
-            per_capita=self.state.per_capita,
+            metric=metric,
+            per_capita=per_capita,
         )
 
     # --- user actions ----------------------------------------------------
 
-    def show_zip_stats(self, zip_code: str) -> None:
-        """Open (or move) the popup on the tapped zip code's state; every
-        refresh while it is open recomputes it."""
+    def show_details(self, kind: str, code: str) -> None:
+        """Open (or move) the popup on a right-clicked zip code or 3-digit
+        area; every refresh while it is open recomputes it."""
         was_open = self.zip_stats.is_open
-        self._fill_zip_stats(zip_code)
+        self._fill_details(kind, code)
         if was_open:
             self.zip_stats.body.update()
         else:
@@ -382,6 +403,9 @@ async def main(page: ft.Page) -> None:
         page.theme_mode = ft.ThemeMode.LIGHT
     app = HeatmapApp(page)
     app.build()
+    if page.web:
+        # Right-click opens the map's own details popup, not the browser's menu.
+        await ft.BrowserContextMenu().disable()
     page.data = app  # lets the UI tests reach the app
     page.update()
     task = page.run_task(app.refresher.run)

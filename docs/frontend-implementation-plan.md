@@ -366,13 +366,13 @@ If the backend isn't running, the app shows "Offline" and keeps retrying
 
 | Action | Result |
 |---|---|
-| Pick a state in the dropdown, or tap a state on the map | The state's polygon outline is highlighted, the camera fits the state, and the panel numbers, chart and top lists filter to it. Its fill color doesn't change. |
+| Pick a state in the dropdown, or click (tap) a state on the map | The state's polygon outline is highlighted, the camera fits the state and shows its zip codes, and the panel numbers, chart and top lists filter to it |
 | Tap outside any state, press **US**, or pick "All states" | The outline highlight clears, the camera returns to the contiguous US, and the panel shows national numbers |
 | Change the metric (Count or $) | Polygon colors, legend and charts switch metric |
 | Change the window (5m / 15m / 1h) | All numbers and colors recompute for the new window |
 | Hover a state (desktop and web) | A tooltip shows the state name, payment count and volume in the window |
 | Tap a state (iOS and Android) | Selects it as above; the panel's first tile shows the state name with its count and volume, standing in for hover tooltips |
-| Tap a zip code drawn on the map | A bottom sheet shows where the zip code ranks in its state, the state's median, middle half, max and share with no payments, and a log-binned bar chart of its zip codes; it updates with each refresh |
+| Right-click (long-press on touch screens) a zip code or 3-digit area drawn on the map | A bottom sheet shows where it ranks among its peers (a zip code among its state's, a 3-digit area among the country's), their median, middle half, max and share with no payments, and a log-binned bar chart; it updates with each refresh |
 
 ## App modules
 
@@ -626,6 +626,22 @@ reason found while building it:
     import Flet. fl_chart draws a custom axis label only on a tick, and
     ticks fall on multiples of the label spacing, so the y axis uses
     `stats.axis_ticks`.
+- **3-digit zip areas in the country view; right-click for details.**
+  The states view showed one color per state, hiding where in a state
+  the payments are. Zoomed out, the map now draws the zip codes merged by
+  their first three digits (about 890 areas, roughly the USPS sectional
+  centers; `us_zip3.json.gz`, about 26,000 points, from
+  `export_map_geometry.py`), each on a scale over every area, with the
+  state borders and abbreviations in a layer above them. The dashboard
+  adds `prefixes` (every area's count, volume and population, always the
+  whole country), so the app computes the areas' scale like the states'.
+  A left click (tap) now always selects the state under it, zooming in
+  to its zip codes; the details popup moved to a right-click
+  (`on_secondary_tap`) or, on touch screens, a long press
+  (`on_long_press`), and also covers 3-digit areas, compared with every
+  area in the country (a state has too few for a useful chart). On the
+  web the browser's context menu is disabled so the right-click reaches
+  the map.
 - **Per-capita rates.** A **Measure** toggle in the panel (key
   `per_capita`): **Total** (the default) or **Per 100k residents**.
   - Populations are 2020 census counts from `zcta_density`: a zip code's

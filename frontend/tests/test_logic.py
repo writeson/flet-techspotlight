@@ -618,7 +618,7 @@ def test_zip_values_count_quiet_zip_codes_as_zero_but_dont_rate_them():
     assert stats.zip_values(codes, rows, "count", True) == [per_capita_rate(4, 20_000)]
 
 
-def test_zip_stats_popup_describes_the_tapped_zip_codes_state():
+def test_zip_stats_popup_describes_the_clicked_zip_codes_state():
     from zip_stats import ZipStatsSheet
 
     view = _map()
@@ -628,15 +628,19 @@ def test_zip_stats_popup_describes_the_tapped_zip_codes_state():
     sheet = ZipStatsSheet()
     assert not sheet.is_open
     codes = view.zips_by_state["CA"]
-    sheet.show(
-        zip_code=code, state="CA", state_name="California",
-        city=view.by_zip[code].city, codes=codes, rows=rows,
-        metric="count", per_capita=False,
-    )  # fmt: skip
-    assert sheet.is_open and (sheet.state, sheet.zip) == ("CA", code)
+
+    def show(code, codes, rows, metric="count", per_capita=False):
+        sheet.show(
+            kind="zip", code=code, name=f"{code} · Somewhere", group="California",
+            group_possessive="California's", noun="zip code", codes=codes,
+            rows=rows, metric=metric, per_capita=per_capita,
+        )  # fmt: skip
+
+    show(code, codes, rows)
+    assert sheet.is_open and sheet.area == ("zip", code)
     assert sheet.title.value == "Payments per zip code · California"
     assert sheet.subtitle.value is not None
-    assert sheet.subtitle.value.startswith(f"{code} · ")
+    assert sheet.subtitle.value.startswith(f"{code} · Somewhere: ")
     numbers = {c.controls[0].value: c.controls[1].value for c in sheet.numbers.controls}
     assert list(numbers) == ["Zip codes", "Median", "Middle half", "Max", "No payments"]
     assert numbers["Zip codes"] == f"{len(codes):,}"
@@ -644,13 +648,12 @@ def test_zip_stats_popup_describes_the_tapped_zip_codes_state():
     assert numbers["Median"] == "0" and numbers["No payments"].endswith("%")
     assert sheet.standing.value is not None
     assert sheet.standing.value.startswith("Busier than ")
+    assert "of California's zip codes" in sheet.standing.value
     assert sheet.standing.value.endswith(f" of {len(codes):,}")
-    # One bar per log bin, "none" first; the tapped zip code's bar is red
+    # One bar per log bin, "none" first; the clicked zip code's bar is red
     # and the median's (none) outlined.
     groups = sheet.chart.groups
-    labels = [
-        label.label.value for label in sheet.chart.bottom_axis.labels
-    ]  # ty: ignore[possibly-missing-attribute, unresolved-attribute]
+    labels = [label.label.value for label in sheet.chart.bottom_axis.labels]
     assert labels[0] == "none" and len(groups) == len(labels) > 2
     rods = [group.rods[0] for group in groups]
     assert sum(rod.color == "red" for rod in rods) == 1
@@ -658,31 +661,64 @@ def test_zip_stats_popup_describes_the_tapped_zip_codes_state():
     assert sum(rod.to_y for rod in rods) == len(codes)
     # A zip code with no payments says so instead of a rank.
     quiet = next(c for c in codes if c not in rows)
-    sheet.show(
-        zip_code=quiet, state="CA", state_name="California", city="X",
-        codes=codes, rows=rows, metric="count", per_capita=False,
-    )  # fmt: skip
+    show(quiet, codes, rows)
     assert sheet.standing.value is not None
     assert sheet.standing.value.startswith("No payments, like ")
     assert rods[0].color != "red" and sheet.chart.groups[0].rods[0].color == "red"
     # A state without data: no numbers, a message instead of the chart.
-    sheet.show(
-        zip_code=code, state="CA", state_name="California", city="X",
-        codes=[], rows={}, metric="volume", per_capita=True,
-    )  # fmt: skip
+    show(code, [], {}, "volume", True)
     assert sheet.empty.visible and not sheet.chart.visible
+    assert sheet.empty.value == "No zip codes to measure yet."
     assert sheet.numbers.controls == []
 
 
-def test_tapping_a_drawn_zip_code_opens_its_popup_not_a_selection():
+def test_prefix_popup_compares_with_every_3_digit_area():
+    from typing import Any, cast
+
+    from zip_stats import ZipStatsSheet
+
+    prefixes = geometry.load_prefixes()
+    board = Dashboard.from_json(load_fixture("dashboard.json"))
+    rows = board.activity_by_prefix()
+    code = next(iter(rows))  # the busiest
+    sheet = ZipStatsSheet()
+    sheet.show(
+        kind="prefix", code=code, name=f"{code}xx · Somewhere", group="United States",
+        group_possessive="the country's", noun="3-digit zip area",
+        codes=[p.prefix for p in prefixes], rows=rows, metric="count",
+        per_capita=False,
+    )  # fmt: skip
+    assert sheet.area == ("prefix", code)
+    assert sheet.title.value == "Payments per 3-digit zip area · United States"
+    assert sheet.standing.value is not None
+    assert sheet.standing.value.startswith("Busier than ")
+    assert sheet.standing.value.endswith(
+        f"% of the country's 3-digit zip areas · #1 of {len(prefixes):,}"
+    )
+    numbers = {
+        c.controls[0].value: c.controls[1].value
+        for c in cast(list[Any], sheet.numbers.controls)
+    }
+    assert numbers["3-digit zip areas"] == f"{len(prefixes):,}"
+    swatches = [row.controls[1].value for row in cast(list[Any], sheet.key.controls)]
+    assert swatches == ["3-digit zip areas", "This 3-digit zip area's bar",
+                        "The median's bar"]  # fmt: skip
+
+
+def _event(lon: float, lat: float):
     from types import SimpleNamespace
     from typing import Any, cast
 
-    tapped: list[str] = []
+    coordinates = SimpleNamespace(longitude=lon, latitude=lat)
+    return cast(Any, SimpleNamespace(coordinates=coordinates))
+
+
+def test_click_selects_the_state_and_right_click_opens_details():
     selected: list[str | None] = []
+    details: list[tuple[str, str]] = []
     view = heatmap.HeatmapView(
-        geometry.load_states(), geometry.load_zips(),
-        on_select=selected.append, on_zip_tap=tapped.append,
+        geometry.load_states(), geometry.load_zips(), geometry.load_prefixes(),
+        on_select=selected.append, on_details=lambda *hit: details.append(hit),
     )  # fmt: skip
     view.camera = (39.1, -120.0, 7.5)  # Lake Tahoe: zip codes drawn
     view._show_zips_in_view()
@@ -692,20 +728,79 @@ def test_tapping_a_drawn_zip_code_opens_its_popup_not_a_selection():
         for y in range(3850, 3950, 7)
         if (view._hit(x / 100, y / 100) or ("",))[0] == "zip"
     )
-
-    def tap(lon: float, lat: float) -> None:
-        coordinates = SimpleNamespace(longitude=lon, latitude=lat)
-        view._tap(cast(Any, SimpleNamespace(coordinates=coordinates)))
-
-    tap(lon, lat)
-    hit = view._hit(lon, lat)
-    assert hit is not None and hit[0] == "zip" and tapped == [hit[1]]
-    assert selected == []
-    # Zoomed out, the same tap selects the state.
+    zip_code = view.zip_index.find(lon, lat)
+    assert zip_code is not None
+    # A click on a zip code selects (zooms to) its state ...
+    view._tap(_event(lon, lat))
+    assert selected == [zip_code.state] and details == []
+    # ... a right-click (or long press) opens its details.
+    view._details(_event(lon, lat))
+    assert details == [("zip", zip_code.zip)]
+    # Zoomed out, the same point is in a 3-digit area.
     view.camera = geometry.camera_for_bbox(geometry.CONTIGUOUS_US, *view.size)
     view._show_zips_in_view()
-    tap(lon, lat)
-    assert len(tapped) == 1 and selected == [view.by_zip[tapped[0]].state]
+    assert view.showing_prefixes
+    view._details(_event(lon, lat))
+    assert details[-1] == ("prefix", zip_code.zip[:3])
+    view._tap(_event(lon, lat))
+    assert selected[-1] == zip_code.state
+    # Off the map, a right-click does nothing and a click deselects.
+    view._details(_event(-140.0, 30.0))
+    view._tap(_event(-140.0, 30.0))
+    assert len(details) == 2 and selected[-1] is None
+
+
+def test_country_view_colors_3_digit_areas_over_faded_states():
+    view = heatmap.HeatmapView(
+        geometry.load_states(), geometry.load_zips(), geometry.load_prefixes(),
+        on_select=lambda _: None,
+    )  # fmt: skip
+    board = Dashboard.from_json(load_fixture("dashboard.json"))
+    view.set_data(
+        board.activity_by_state(), "count", board.activity_by_zip(),
+        per_capita=False, zip_scales=board.zip_scales,
+        prefix_activity=board.activity_by_prefix(),
+    )  # fmt: skip
+    assert view.showing_prefixes and not view.showing_zips
+    assert view.prefix_layer.visible and view.scale == view.prefix_scale
+    assert view.legend_range.value is not None
+    assert view.legend_range.value.endswith("per 3-digit zip area")
+    busiest = board.prefixes[0].prefix
+    assert view.prefix_fills[busiest] == colors.PALETTE[-1]
+    quiet = next(
+        p.prefix for p in view.prefixes if p.prefix not in view.prefix_activity
+    )
+    assert view.prefix_fills[quiet] == "transparent"
+    # Between the areas, the states are a faint gray, whatever their totals.
+    faint = heatmap.ft.Colors.with_opacity(
+        heatmap.STATE_FADE, colors.no_data_color(False)
+    )
+    assert view.fills[board.states[0].state] == faint == view.fills["WY"]
+    # Zoomed in to a state, zip codes replace the areas.
+    view.set_selected("CA")
+    california = geometry.states_by_abbr()["CA"]
+    view.camera = geometry.camera_for_bbox(california.bbox, *view.size)
+    view._show_zips_in_view()
+    assert view.showing_zips and not view.prefix_layer.visible
+
+
+def test_3_digit_areas_cover_every_zip_codes_prefix():
+    prefixes = geometry.load_prefixes()
+    codes = {p.prefix for p in prefixes}
+    assert len(prefixes) > 800
+    assert {z.zip[:3] for z in geometry.load_zips()} == codes
+    index = geometry.PrefixIndex(prefixes)
+    manhattan = index.find(-73.98, 40.76)
+    assert manhattan is not None and manhattan.prefix == "100"
+    assert heatmap.prefix_name(manhattan) == "100xx · New York, NY"
+    assert index.find(-140.0, 30.0) is None
+
+
+def test_dashboard_prefixes_add_up_to_the_country():
+    board = Dashboard.from_json(load_fixture("dashboard.json"))
+    assert board.prefixes
+    assert sum(p.count for p in board.prefixes) == board.kpis.count
+    assert sum(p.sum_cents for p in board.prefixes) == board.kpis.sum_cents
 
 
 def test_axis_ticks_are_round_multiples_from_zero_past_the_top():

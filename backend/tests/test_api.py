@@ -51,8 +51,10 @@ def test_app_runs_the_generator_as_a_periodic_task(merchant_db):
         task = app.state.backend.task
     # Leaving the client runs the shutdown: the task is cancelled.
     assert task.done()
-    assert app.state.backend.generator.status.running is False
-    assert payment_count(merchant_db) == status["payments"]
+    final = app.state.backend.generator.status
+    assert final.running is False
+    # Another batch may have landed after /health answered (one a second).
+    assert payment_count(merchant_db) == final.payments >= status["payments"]
 
 
 def test_api_only_does_not_generate(merchant_db):

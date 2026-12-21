@@ -55,6 +55,7 @@ from schemas import (
     Kpis,
     KpisResponse,
     MinutePoint,
+    PrefixActivity,
     ScaleRange,
     StateActivity,
     StateInfo,
@@ -279,6 +280,15 @@ def _zips(
     ]
 
 
+def _prefixes(
+    rows: list[queries.PrefixActivityRow], populations: queries.Populations
+) -> list[PrefixActivity]:
+    return [
+        PrefixActivity(**asdict(row), population=populations.by_prefix.get(row.prefix))
+        for row in rows
+    ]
+
+
 def _scale_range(values: list[float], cap: float | None = None) -> ScaleRange:
     """The app's ``ColorScale.from_values``: nonzero values only, topped at
     the ``cap`` quantile (nearest rank) when given."""
@@ -457,6 +467,8 @@ async def dashboard(
     ``states`` always covers the whole country, so the map stays colored.
     ``zips`` holds only the ``zip_states`` the map draws (the full list is
     tens of thousands of rows), with ``zip_scales`` over the whole country.
+    ``prefixes`` (3-digit zip-code areas, about 900) always covers the whole
+    country, like ``states``.
     ``kpis``, ``timeseries`` and ``top_merchants`` follow ``state``.
     """
     state = await backend.valid_state(state)
@@ -486,6 +498,7 @@ async def dashboard(
             states=_activity(activity, populations),
             zips=_zips(zips, populations),
             zip_scales=scales,
+            prefixes=_prefixes(window_totals.prefixes(), populations),
             kpis=Kpis(**asdict(totals), population=_population(populations, state)),
             timeseries=_points(series),
             top_merchants=_merchants(merchants),

@@ -28,7 +28,7 @@ ANDROID_EMULATOR_URL = f"http://10.0.2.2:{API_PORT}"
 ENV_VAR = "HEATMAP_API_URL"
 
 #: Seconds between refreshes while things are working.
-REFRESH_SECONDS = 20.0
+REFRESH_SECONDS = 5.0
 #: Window choices in seconds, and the default.
 WINDOWS: tuple[int, ...] = (300, 900, 3600)
 DEFAULT_WINDOW = 900

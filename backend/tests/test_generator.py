@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -193,11 +194,13 @@ def test_backfill_fills_the_window_like_the_generator(merchant_db):
         count, first, last = connection.execute(
             "SELECT COUNT(*), MIN(created_at), MAX(created_at) FROM payments"
         ).fetchone()
-        # 5 minutes but the last 10 s (the generator's next batch): 29
-        # batches of 10 s.
+        # 5 minutes but the last interval (the generator's next batch),
+        # one batch per interval.
+        skip = math.ceil(generator.POLL_SECONDS)
+        batches = round((300 - skip) / generator.POLL_SECONDS)
         assert count == total
-        assert 29 * generator.BATCH_MIN <= count <= 29 * generator.BATCH_MAX
-        assert end - 300 <= first < end - 295 and end - 15 < last < end - 10
+        assert batches * generator.BATCH_MIN <= count <= batches * generator.BATCH_MAX
+        assert end - 300 <= first < end - 295 and end - skip - 5 < last < end - skip
         # Every 10 s gets its share: no batch-shaped gaps.
         per_slot = dict(
             connection.execute(
@@ -205,7 +208,7 @@ def test_backfill_fills_the_window_like_the_generator(merchant_db):
                 (end - 300,),
             ).fetchall()
         )
-        assert sorted(per_slot) == list(range(29))
+        assert sorted(per_slot) == list(range(math.ceil((300 - skip) / 10)))
     finally:
         connection.close()
     # Again: the window is full, so nothing more.
@@ -244,9 +247,12 @@ def test_backfill_fills_only_the_gaps(merchant_db):
                 (end - 300,),
             ).fetchall()
         )
-        assert sorted(per_slot) == list(range(29))  # both sides filled
-        # 4 of the 5 minutes, less the last 10 s: 23 batches.
-        assert 23 * generator.BATCH_MIN <= total <= 23 * generator.BATCH_MAX
+        skip = math.ceil(generator.POLL_SECONDS)
+        # Both sides filled.
+        assert sorted(per_slot) == list(range(math.ceil((300 - skip) / 10)))
+        # 4 of the 5 minutes, less the last interval: one batch per interval.
+        batches = round((240 - skip) / generator.POLL_SECONDS)
+        assert batches * generator.BATCH_MIN <= total <= batches * generator.BATCH_MAX
     finally:
         connection.close()
 
@@ -257,3 +263,41 @@ async def _insert(path, rows):
         await generator.insert_payments(engine, rows)
     finally:
         await engine.dispose()
+
+
+def test_merchant_weights_are_reused_within_a_minute(world):
+    noon = datetime(2026, 6, 1, 17, 0, 5, tzinfo=timezone.utc)
+    first = generator._cumulative_weights(world, noon)
+    # A second later the zone factors are the same: the same list.
+    assert generator._cumulative_weights(world, noon + timedelta(seconds=1)) is first
+    later = generator._cumulative_weights(world, noon + timedelta(minutes=30))
+    assert later is not first and later != first
+    assert len(later) == len(world.merchants)
+
+
+def test_retention_purge_runs_every_five_minutes_of_batches(merchant_db, monkeypatch):
+    world = generator.prepare_database(merchant_db)
+    purges: list[int] = []
+
+    async def fake_purge(engine, cutoff):
+        purges.append(cutoff)
+        return 0
+
+    monkeypatch.setattr(generator, "delete_old_payments", fake_purge)
+
+    async def scenario(interval: float, batches: int) -> int:
+        purges.clear()
+        engine = generator.create_engine_for(merchant_db)
+        try:
+            task = generator.PaymentGenerator(engine, world, seed=1, interval=interval)
+            for number in range(1, batches + 1):
+                await task.run_batch(number)
+        finally:
+            await engine.dispose()
+        return len(purges)
+
+    every = round(generator.RETENTION_EVERY_SECONDS / generator.POLL_SECONDS)
+    assert asyncio.run(scenario(generator.POLL_SECONDS, every - 1)) == 0
+    assert asyncio.run(scenario(generator.POLL_SECONDS, every)) == 1
+    # A slower generator purges after fewer batches: still every 5 minutes.
+    assert asyncio.run(scenario(60.0, 5)) == 1

@@ -1,6 +1,6 @@
 """Export simplified state and zip-code outlines for the Flet app's map.
 
-Reads the Census 2020 cartographic boundary shapefiles and writes two
+Reads the Census 2020 cartographic boundary shapefiles and writes three
 assets the app bundles: it draws the polygons from them and runs its
 point-in-polygon tests against them, with no database and no GIS library on
 the phone.
@@ -28,6 +28,14 @@ the phone.
   zip code inside it) is written as one ring with a zero-width cut to each
   hole (``coverage.keyhole_ring``). The hole then stays empty when drawn
   and when the app tests a point against the ring.
+- ``frontend/app/assets/geo/us_zip3.json.gz``: the same zip codes merged by
+  their first three digits (about 890 areas, roughly the USPS sectional
+  center areas), which the app's country view draws so it shows more than
+  one color per state. Each area is the union of its zip codes, simplified
+  the same way with coarser tolerances (``PREFIX_TOLERANCE``,
+  ``PREFIX_RELATIVE_TOLERANCE``): about 26,000 points. An area is assigned
+  to the state most of its zip codes are in (a few cross state lines) and
+  named after the city of its most populous zip code.
 
 The outputs are committed to git, so this only needs rerunning when the
 source data, the merchants or the simplification change. The states
@@ -55,7 +63,9 @@ The zip codes file's layout::
       ]
     }
 
-``state`` and ``city`` are those of the zip code's merchants. Coordinates
+``state`` and ``city`` are those of the zip code's merchants. The
+prefixes file has the same layout, with ``"prefix": "112"`` in place of
+``"zip"`` and the ``"zips"`` key renamed ``"prefixes"``. Coordinates
 are longitude/latitude degrees (NAD83, which matches WGS84 at
 map scale), rounded to 3 decimals (about 100 m). Small islands are dropped,
 as are the Aleutian islands west of the 180° meridian, which would
@@ -65,6 +75,7 @@ Usage (from the repo root):
 
     uv run --project backend/tools python backend/tools/export_map_geometry.py
     uv run --project backend/tools python backend/tools/export_map_geometry.py --only zips
+    uv run --project backend/tools python backend/tools/export_map_geometry.py --only prefixes
 """
 
 from __future__ import annotations
@@ -73,6 +84,7 @@ import argparse
 import gzip
 import json
 import sqlite3
+from collections import Counter
 from pathlib import Path
 
 import geopandas as gpd
@@ -102,6 +114,7 @@ OUTPUT_PATH = ASSET_DIR / "us_states.json"
 #: Gzipped: the plain JSON is about 8.7 MB, over the repo's 3,000 KB
 #: large-file limit; compressed it is about 1.7 MB.
 ZIPS_OUTPUT_PATH = ASSET_DIR / "us_zips.json.gz"
+PREFIXES_OUTPUT_PATH = ASSET_DIR / "us_zip3.json.gz"
 
 #: Douglas-Peucker tolerance in degrees.
 TOLERANCE = 0.01
@@ -119,6 +132,15 @@ ZIP_RELATIVE_TOLERANCE = 0.15
 #: its largest part, but always keep the largest part.
 ZIP_MIN_PART_AREA = 0.0005
 ZIP_MIN_PART_SHARE = 0.05
+#: The smallest 3-digit area tolerance (about 1 km) ...
+PREFIX_TOLERANCE = 0.01
+#: ... else this fraction of the area's larger bounding-box side. The
+#: country view shows them small, so they can be much coarser than zip codes.
+PREFIX_RELATIVE_TOLERANCE = 0.05
+#: Drop an area's islands smaller than this (about 20 km²) or than 2% of
+#: its largest part, but always keep the largest part.
+PREFIX_MIN_PART_AREA = 0.002
+PREFIX_MIN_PART_SHARE = 0.02
 #: Territories have FIPS codes 60 and up.
 MAX_STATE_FIPS = 60
 
@@ -212,15 +234,20 @@ def merchant_zips(database: Path) -> dict[str, tuple[str, str]]:
     return found
 
 
-def _zip_parts(geometry: Polygon | MultiPolygon) -> MultiPolygon:
+def _zip_parts(
+    geometry: Polygon | MultiPolygon,
+    min_area: float = ZIP_MIN_PART_AREA,
+    min_share: float = ZIP_MIN_PART_SHARE,
+) -> MultiPolygon:
     """The largest part and big islands, holes included.
 
     Dropping a part leaves a gap but can't make zip codes overlap, so the
     result is still a coverage.
     """
     parts = list(geometry.geoms) if isinstance(geometry, MultiPolygon) else [geometry]
+    parts = [p for p in parts if isinstance(p, Polygon) and p.area > 0]
     parts.sort(key=lambda part: part.area, reverse=True)
-    floor = max(ZIP_MIN_PART_AREA, ZIP_MIN_PART_SHARE * parts[0].area)
+    floor = max(min_area, min_share * parts[0].area)
     return MultiPolygon([parts[0]] + [p for p in parts[1:] if p.area >= floor])
 
 
@@ -259,6 +286,32 @@ def simplify_zips(
     return list(simplify_coverage(list(base), tolerances))
 
 
+def _entry_shape(
+    shape: Polygon | MultiPolygon,
+) -> tuple[list[list[list[float]]], list[float]] | None:
+    """A simplified shape's rings (holes cut in) and bounding box, or
+    ``None`` when nothing is left of it."""
+    parts = [
+        p
+        for p in (shape.geoms if isinstance(shape, MultiPolygon) else [shape])
+        if not p.is_empty
+    ]
+    if not parts:
+        return None
+    rings = [r for r in (_rounded_ring(keyhole_ring(p)) for p in parts) if r]
+    if not rings:
+        # A zip code a building or two across rounds away to nothing at
+        # PRECISION (about 100 m): keep one more decimal for it.
+        rings = [
+            r
+            for r in (_rounded_ring(keyhole_ring(p), PRECISION + 1) for p in parts)
+            if r
+        ]
+    if not rings:
+        return None
+    return rings, _bbox(MultiPolygon(parts))
+
+
 def export_zips(
     shapefile_path: Path,
     zips: dict[str, tuple[str, str]],
@@ -278,35 +331,116 @@ def export_zips(
     for code, shape in zip(
         gdf["ZCTA5CE20"], simplify_zips(list(gdf.geometry), tolerance), strict=True
     ):
-        parts = [
-            p
-            for p in (shape.geoms if isinstance(shape, MultiPolygon) else [shape])
-            if not p.is_empty
-        ]
-        if not parts:
+        found = _entry_shape(shape)
+        if found is None:
             continue
-        rings = [r for r in (_rounded_ring(keyhole_ring(p)) for p in parts) if r]
-        if not rings:
-            # A zip code a building or two across rounds away to nothing at
-            # PRECISION (about 100 m): keep one more decimal for it.
-            rings = [
-                r
-                for r in (_rounded_ring(keyhole_ring(p), PRECISION + 1) for p in parts)
-                if r
-            ]
-        if not rings:
-            continue
+        rings, bbox = found
         state, city = zips[code]
         entries.append(
+            {"zip": code, "state": state, "city": city, "bbox": bbox, "polygons": rings}
+        )
+    return {"source": shapefile_path.stem, "tolerance": tolerance, "zips": entries}
+
+
+def zip_populations(database: Path) -> dict[str, int]:
+    """Zip code → 2020 census residents."""
+    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        rows = connection.execute(
+            "SELECT zcta5, population FROM zcta_density"
+        ).fetchall()
+    finally:
+        connection.close()
+    return {zcta: int(population or 0) for zcta, population in rows}
+
+
+def prefix_places(
+    zips: dict[str, tuple[str, str]], populations: dict[str, int]
+) -> dict[str, tuple[str, str]]:
+    """3-digit prefix → (state, city): the state most of its zip codes are
+    in, and the city of its most populous zip code (ties: the lowest)."""
+    by_prefix: dict[str, list[str]] = {}
+    for code in sorted(zips):
+        by_prefix.setdefault(code[:3], []).append(code)
+    places = {}
+    for prefix, codes in by_prefix.items():
+        state = Counter(zips[code][0] for code in codes).most_common(1)[0][0]
+        biggest = max(codes, key=lambda code: (populations.get(code, 0), -int(code)))
+        places[prefix] = (state, zips[biggest][1])
+    return places
+
+
+def merge_prefixes(
+    codes: list[str], geometries: list[Polygon | MultiPolygon]
+) -> dict[str, Polygon | MultiPolygon]:
+    """Union the zip codes by their first three digits (western hemisphere
+    only: the Aleutians cross 180°)."""
+    groups: dict[str, list[Polygon | MultiPolygon]] = {}
+    for code, geometry in zip(codes, geometries, strict=True):
+        groups.setdefault(code[:3], []).append(geometry)
+    west = box(-180, -90, 0, 90)
+    return {
+        prefix: shapely.coverage_union_all(np.array(group)).intersection(west)
+        for prefix, group in sorted(groups.items())
+    }
+
+
+def simplify_prefixes(
+    geometries: list[Polygon | MultiPolygon], tolerance: float = PREFIX_TOLERANCE
+) -> list[MultiPolygon]:
+    """Simplify the 3-digit areas in proportion to their size, keeping shared
+    borders shared, like :func:`simplify_zips`."""
+    base = np.array(
+        _fill_empty_holes(
+            [
+                _zip_parts(g, PREFIX_MIN_PART_AREA, PREFIX_MIN_PART_SHARE)
+                for g in geometries
+            ]
+        )
+    )
+    bounds = shapely.bounds(base)
+    size = np.maximum(bounds[:, 2] - bounds[:, 0], bounds[:, 3] - bounds[:, 1])
+    tolerances = np.maximum(tolerance, PREFIX_RELATIVE_TOLERANCE * size)
+    return simplify_coverage(list(base), tolerances)
+
+
+def export_prefixes(
+    shapefile_path: Path,
+    zips: dict[str, tuple[str, str]],
+    populations: dict[str, int],
+    tolerance: float = PREFIX_TOLERANCE,
+) -> dict:
+    """Build the 3-digit area asset: the given zip codes merged by prefix.
+
+    :param shapefile_path: The ZCTA boundary ``.shp`` file.
+    :param zips: Zip code → (state, city), from :func:`merchant_zips`.
+    :param populations: Zip code → residents, from :func:`zip_populations`.
+    :param tolerance: The smallest simplification tolerance, in degrees.
+    :returns: The JSON-ready document.
+    """
+    gdf = gpd.read_file(shapefile_path)
+    gdf = gdf[gdf["ZCTA5CE20"].isin(zips)].sort_values("ZCTA5CE20")
+    merged = merge_prefixes(list(gdf["ZCTA5CE20"]), list(gdf.geometry))
+    places = prefix_places(zips, populations)
+    entries = []
+    for prefix, shape in zip(
+        merged, simplify_prefixes(list(merged.values()), tolerance), strict=True
+    ):
+        found = _entry_shape(shape)
+        if found is None:
+            continue
+        rings, bbox = found
+        state, city = places[prefix]
+        entries.append(
             {
-                "zip": code,
+                "prefix": prefix,
                 "state": state,
                 "city": city,
-                "bbox": _bbox(MultiPolygon(parts)),
+                "bbox": bbox,
                 "polygons": rings,
             }
         )
-    return {"source": shapefile_path.stem, "tolerance": tolerance, "zips": entries}
+    return {"source": shapefile_path.stem, "tolerance": tolerance, "prefixes": entries}
 
 
 def _write(document: dict, output: Path, key: str) -> None:
@@ -328,7 +462,9 @@ def _write(document: dict, output: Path, key: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--only", choices=("states", "zips"), help="export just one of the assets"
+        "--only",
+        choices=("states", "zips", "prefixes"),
+        help="export just one of the assets",
     )
     parser.add_argument("--shapefile", type=Path, default=SHAPEFILE_PATH)
     parser.add_argument("--output", type=Path, default=OUTPUT_PATH)
@@ -336,16 +472,28 @@ def main() -> None:
     parser.add_argument("--zcta-shapefile", type=Path, default=ZCTA_SHAPEFILE_PATH)
     parser.add_argument("--zips-output", type=Path, default=ZIPS_OUTPUT_PATH)
     parser.add_argument("--zip-tolerance", type=float, default=ZIP_TOLERANCE)
+    parser.add_argument("--prefixes-output", type=Path, default=PREFIXES_OUTPUT_PATH)
+    parser.add_argument("--prefix-tolerance", type=float, default=PREFIX_TOLERANCE)
     parser.add_argument(
         "--database", type=Path, default=None, help="where to read merchants from"
     )
     args = parser.parse_args()
-    if args.only != "zips":
+    if args.only in (None, "states"):
         _write(export_states(args.shapefile, args.tolerance), args.output, "states")
     if args.only != "states":
-        zips = merchant_zips(args.database or db_path())
-        document = export_zips(args.zcta_shapefile, zips, args.zip_tolerance)
-        _write(document, args.zips_output, "zips")
+        database = args.database or db_path()
+        zips = merchant_zips(database)
+        if args.only in (None, "zips"):
+            document = export_zips(args.zcta_shapefile, zips, args.zip_tolerance)
+            _write(document, args.zips_output, "zips")
+        if args.only in (None, "prefixes"):
+            document = export_prefixes(
+                args.zcta_shapefile,
+                zips,
+                zip_populations(database),
+                args.prefix_tolerance,
+            )
+            _write(document, args.prefixes_output, "prefixes")
 
 
 if __name__ == "__main__":

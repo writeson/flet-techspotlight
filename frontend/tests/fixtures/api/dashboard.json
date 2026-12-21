@@ -8,6 +8,56 @@
   },
   "latest_payment_at": 1799999999,
   "metric": "count",
+  "prefixes": [
+    {
+      "count": 684,
+      "population": 107000,
+      "prefix": "100",
+      "sum_cents": 3264269
+    },
+    {
+      "count": 187,
+      "population": 98000,
+      "prefix": "941",
+      "sum_cents": 909391
+    },
+    {
+      "count": 169,
+      "population": 60000,
+      "prefix": "112",
+      "sum_cents": 563679
+    },
+    {
+      "count": 27,
+      "population": 57000,
+      "prefix": "900",
+      "sum_cents": 76874
+    },
+    {
+      "count": 5,
+      "population": 32000,
+      "prefix": "820",
+      "sum_cents": 13444
+    },
+    {
+      "count": 3,
+      "population": 27000,
+      "prefix": "122",
+      "sum_cents": 11311
+    },
+    {
+      "count": 3,
+      "population": 22000,
+      "prefix": "934",
+      "sum_cents": 9272
+    },
+    {
+      "count": 2,
+      "population": 30000,
+      "prefix": "826",
+      "sum_cents": 5081
+    }
+  ],
   "state": null,
   "states": [
     {

@@ -1,9 +1,14 @@
-"""The map: state or zip-code polygons colored light yellow (low) to dark red (high).
+"""The map: 3-digit zip area or zip-code polygons colored light yellow (low)
+to dark red (high), with the state borders on top.
 
 The view follows the camera; there is no toggle:
 
-- **States** (the default, zoomed out): each state's polygon is colored on
-  a scale that spans every state, with a hint to zoom in.
+- **3-digit zip areas** (the default, zoomed out): the zip codes merged by
+  their first three digits, about 890 areas, each colored on a scale that
+  spans them all, with a hint to zoom in. The states underneath are a
+  faint gray, which shows between the areas (land without merchants) and
+  through the areas without payments. Without
+  the areas' asset (the unit tests) the states themselves are colored.
 - **Zip codes**, once a state is selected or the map is zoomed in to
   about state level (``ZIP_MIN_ZOOM``). There are about 33,500, too many
   for flet-map to draw (or anyone to read) at once, so the zip layer holds
@@ -24,9 +29,14 @@ colors that changed, and ``flush`` sends just those markers (or the
 controls that changed shape), because Flet diffs every point of every
 marker under a control it updates: a whole-page update costs 30-80 ms.
 For the same reason the camera, pointer and size handlers turn off Flet's
-automatic page update after each event. A top layer draws the selected state's outline, so
-nothing covers it. Overlays on the map hold the legend, the hover card
-(desktop and web) and the AK / HI / US camera chips.
+automatic page update after each event. Layers above the colors draw every
+state's border (and its abbreviation, in the areas view) and the selected
+state's outline, so nothing covers them. Overlays on the map hold the
+legend, the hover card (desktop and web) and the AK / HI / US camera chips.
+
+A click or tap selects the state under it, which zooms in to its zip
+codes (``on_select``). A right-click, or a long press on touch screens,
+on a 3-digit area or zip code opens its details (``on_details``).
 """
 
 from __future__ import annotations
@@ -47,12 +57,13 @@ from colors import (
     SELECTED_LIGHT,
     ColorScale,
     format_value,
-    needs_white_text,
     no_data_color,
     selected_backdrop,
 )
 from geometry import (
     CONTIGUOUS_US,
+    PrefixIndex,
+    PrefixShape,
     StateShape,
     ZipIndex,
     ZipShape,
@@ -60,7 +71,14 @@ from geometry import (
     camera_for_bbox,
     find_state_at,
 )
-from models import MIN_POPULATION, Metric, StateActivity, ZipActivity, ZipScales
+from models import (
+    MIN_POPULATION,
+    Metric,
+    PrefixActivity,
+    StateActivity,
+    ZipActivity,
+    ZipScales,
+)
 
 #: Opacity of the state colors under the zip layer.
 STATE_FADE = 0.35
@@ -79,15 +97,25 @@ RESIZE_SETTLE_SECONDS = 0.2
 #: their whole layer (one message instead of hundreds).
 MAX_MARKER_UPDATES = 300
 ZOOM_HINT = "Zoom in or pick a state to see zip codes"
+#: What the hover card says the pointer can do (desktop and web).
+HOVER_HINT = "Click to zoom in · right-click for details"
+#: The 3-digit areas' borders: faint, under the state borders.
+PREFIX_BORDER_OPACITY = 0.35
+PREFIX_BORDER_WIDTH = 0.4
 
-#: Steps dark enough to need a white label (by contrast, so it follows
-#: the palette).
-_DARK_STEPS = {color for color in PALETTE if needs_white_text(color)}
+#: A hit: ("state", "NY"), ("prefix", "112") or ("zip", "11226").
+Hit = tuple[str, str]
+
 JUMPS: dict[str, tuple[float, float, float, float]] = {
     "AK": (-179.2, 51.2, -129.9, 71.4),
     "HI": (-160.3, 18.9, -154.8, 22.3),
     "US": CONTIGUOUS_US,
 }
+
+
+def prefix_name(shape: PrefixShape) -> str:
+    """``"112xx · New York, NY"``: the area's zip codes and main city."""
+    return f"{shape.prefix}xx · {shape.city}, {shape.state}"
 
 
 def _point(lon: float, lat: float) -> fm.MapLatitudeLongitude:
@@ -104,23 +132,27 @@ class HeatmapView:
         self,
         shapes: tuple[StateShape, ...],
         zips: tuple[ZipShape, ...] = (),
+        prefixes: tuple[PrefixShape, ...] = (),
         *,
         on_select: Callable[[str | None], None],
         on_view_change: Callable[[], None] | None = None,
-        on_zip_tap: Callable[[str], None] | None = None,
+        on_details: Callable[[str, str], None] | None = None,
         dark: bool = False,
     ) -> None:
         self.shapes = shapes
         self.zips = zips
+        self.prefixes = prefixes
         self.by_abbr = {shape.abbr: shape for shape in shapes}
         self.by_zip = {shape.zip: shape for shape in zips}
+        self.by_prefix = {shape.prefix: shape for shape in prefixes}
         self.zip_index = ZipIndex(zips)
+        self.prefix_index = PrefixIndex(prefixes)
         #: Every zip code with an outline, by state.
         self.zips_by_state: dict[str, list[str]] = {}
         for shape in zips:
             self.zips_by_state.setdefault(shape.state, []).append(shape.zip)
         self._on_select = on_select
-        self._on_zip_tap = on_zip_tap
+        self._on_details = on_details
         self._on_view_change = on_view_change
         self.dark = dark
         self.metric: Metric = "count"
@@ -128,10 +160,14 @@ class HeatmapView:
         self.scale = ColorScale(None, None)
         #: Spans every zip code in the country, drawn or not.
         self.zip_scale = ColorScale(None, None)
-        #: Spans every state; also colors the faded states under zip codes.
+        #: Spans every state; also colors the faded states under the areas
+        #: and zip codes.
         self.state_scale = ColorScale(None, None)
+        #: Spans every 3-digit area.
+        self.prefix_scale = ColorScale(None, None)
         self.activity: dict[str, StateActivity] = {}
         self.zip_activity: dict[str, ZipActivity] = {}
+        self.prefix_activity: dict[str, PrefixActivity] = {}
         #: The country-wide zip scale ranges, from the API.
         self.zip_scales: ZipScales | None = None
         self.selected: str | None = None
@@ -146,51 +182,86 @@ class HeatmapView:
         #: Whether the user has panned or zoomed; until then the camera
         #: refits the selection (or the US) whenever the map changes size.
         self._user_moved = False
-        #: ("zip", "11226") or ("state", "NY") under the pointer.
-        self._hovered: tuple[str, str] | None = None
+        #: What is under the pointer.
+        self._hovered: Hit | None = None
         self._coordinates: dict[str, list[list[fm.MapLatitudeLongitude]]] = {}
         self._markers: dict[str, list[fm.PolygonMarker]] = {}
         self.fills: dict[str, str] = {}
         self._zip_markers: dict[str, list[fm.PolygonMarker]] = {}
         self.zip_fills: dict[str, str] = {}
+        self._prefix_markers: dict[str, list[fm.PolygonMarker]] = {}
+        self.prefix_fills: dict[str, str] = {}
         #: What ``flush`` sends: controls that changed shape, and markers
         #: whose colors changed.
         self._dirty: set[ft.BaseControl] = set()
         self._changed_states: list[fm.PolygonMarker] = []
         self._changed_zips: list[fm.PolygonMarker] = []
+        self._changed_prefixes: list[fm.PolygonMarker] = []
         self._legend_key: tuple | None = None
 
         polygons: list[fm.PolygonMarker] = []
+        outlines: list[fm.PolygonMarker] = []
         for shape in shapes:
             rings = [[_point(lon, lat) for lon, lat in ring] for ring in shape.polygons]
             self._coordinates[shape.abbr] = rings
             markers = [
-                fm.PolygonMarker(
-                    coordinates=ring,
-                    color=no_data_color(dark),
-                    border_color=self._border(),
-                    border_stroke_width=0.8,
-                    label=shape.abbr if index == 0 else None,
-                    label_text_style=ft.TextStyle(
-                        size=10, weight=ft.FontWeight.W_600, color=ft.Colors.BLACK
-                    ),
-                )
-                for index, ring in enumerate(rings)
+                fm.PolygonMarker(coordinates=ring, color=no_data_color(dark))
+                for ring in rings
             ]
             self._markers[shape.abbr] = markers
             self.fills[shape.abbr] = no_data_color(dark)
             polygons.extend(markers)
+            # Borders and labels go on top of the areas and zip codes.
+            outlines.extend(
+                fm.PolygonMarker(
+                    coordinates=ring,
+                    color=ft.Colors.TRANSPARENT,
+                    border_color=self._border(),
+                    border_stroke_width=0.8,
+                    label=shape.abbr if index == 0 else None,
+                    label_text_style=self._label_style(),
+                )
+                for index, ring in enumerate(rings)
+            )
 
-        self.state_layer = fm.PolygonLayer(polygons=polygons, polygon_labels=True)
+        self.state_layer = fm.PolygonLayer(polygons=polygons, polygon_labels=False)
+        # Every area, built once: the country view always draws them all.
+        prefix_polygons: list[fm.PolygonMarker] = []
+        for shape in prefixes:
+            markers = [
+                fm.PolygonMarker(
+                    coordinates=[_point(lon, lat) for lon, lat in ring],
+                    color=ft.Colors.TRANSPARENT,
+                    border_color=self._prefix_border(),
+                    border_stroke_width=PREFIX_BORDER_WIDTH,
+                )
+                for ring in shape.polygons
+            ]
+            self._prefix_markers[shape.prefix] = markers
+            self.prefix_fills[shape.prefix] = ft.Colors.TRANSPARENT
+            prefix_polygons.extend(markers)
+        self.prefix_layer = fm.PolygonLayer(
+            key="prefix_layer",
+            polygons=prefix_polygons,
+            polygon_labels=False,
+            visible=bool(prefixes),
+        )
         # Filled with the zip codes in view by _show_zips_in_view.
         self.zip_layer = fm.PolygonLayer(
             key="zip_layer", polygons=[], polygon_labels=False
         )
+        self.outline_layer = fm.PolygonLayer(polygons=outlines, polygon_labels=True)
         self.selection_layer = fm.PolygonLayer(polygons=[], polygon_labels=False)
         self.map = fm.Map(
             key="map",
             expand=True,
-            layers=[self.state_layer, self.zip_layer, self.selection_layer],
+            layers=[
+                self.state_layer,
+                self.prefix_layer,
+                self.zip_layer,
+                self.outline_layer,
+                self.selection_layer,
+            ],
             initial_camera_fit=fm.CameraFit(
                 bounds=_bounds(CONTIGUOUS_US), padding=ft.Padding.all(16)
             ),
@@ -201,6 +272,8 @@ class HeatmapView:
                 flags=fm.InteractionFlag.ALL & ~fm.InteractionFlag.ROTATE
             ),
             on_tap=self._tap,
+            on_secondary_tap=self._details,
+            on_long_press=self._details,
             on_hover=self._hover,
             on_size_change=self._resized,
             on_position_change=self._moved,
@@ -209,6 +282,9 @@ class HeatmapView:
         self.hover_name = ft.Text(weight=ft.FontWeight.BOLD)
         self.hover_numbers = ft.Text(size=12)
         self.hover_rate = ft.Text(size=12, visible=False)
+        self.hover_hint = ft.Text(
+            HOVER_HINT, size=11, italic=True, color=ft.Colors.ON_SURFACE_VARIANT
+        )
         self.hover_card = ft.Container(
             key="hover_info",
             visible=False,
@@ -218,7 +294,13 @@ class HeatmapView:
             border_radius=8,
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
             content=ft.Column(
-                [self.hover_name, self.hover_numbers, self.hover_rate], spacing=2
+                [
+                    self.hover_name,
+                    self.hover_numbers,
+                    self.hover_rate,
+                    self.hover_hint,
+                ],
+                spacing=2,
             ),
         )
 
@@ -280,6 +362,23 @@ class HeatmapView:
     def _border(self) -> str:
         return BORDER_DARK if self.dark else BORDER_LIGHT
 
+    def _prefix_border(self) -> str:
+        return ft.Colors.with_opacity(PREFIX_BORDER_OPACITY, self._border())
+
+    def _label_style(self) -> ft.TextStyle:
+        """State abbreviations: readable on any fill below, with a halo."""
+        text, halo = (
+            (ft.Colors.WHITE, ft.Colors.BLACK)
+            if self.dark
+            else (ft.Colors.BLACK, ft.Colors.WHITE)
+        )
+        return ft.TextStyle(
+            size=10,
+            weight=ft.FontWeight.W_700,
+            color=text,
+            shadow=[ft.BoxShadow(blur_radius=3, color=halo)],
+        )
+
     def set_data(
         self,
         activity: dict[str, StateActivity],
@@ -287,17 +386,21 @@ class HeatmapView:
         zip_activity: dict[str, ZipActivity] | None = None,
         per_capita: bool | None = None,
         zip_scales: ZipScales | None = None,
+        prefix_activity: dict[str, PrefixActivity] | None = None,
     ) -> None:
         """Recolor the map (call ``flush`` to send the changes).
 
-        The scale spans every state, or every zip code, in the country,
-        whatever is selected. ``zip_activity`` may hold only some states'
-        zip codes; ``zip_scales`` then gives the country-wide ranges.
+        The scale spans every state, 3-digit area or zip code in the
+        country, whatever is selected. ``zip_activity`` may hold only some
+        states' zip codes; ``zip_scales`` then gives the country-wide
+        ranges.
         """
         self.activity = activity
         self.metric = metric
         if zip_activity is not None:
             self.zip_activity = zip_activity
+        if prefix_activity is not None:
+            self.prefix_activity = prefix_activity
         if zip_scales is not None:
             self.zip_scales = zip_scales
         if per_capita is not None:
@@ -305,6 +408,10 @@ class HeatmapView:
         cap = CAP_QUANTILE if self.per_capita else None
         self.state_scale = ColorScale.from_values(
             (a.measure(metric, self.per_capita) for a in activity.values()), cap
+        )
+        self.prefix_scale = ColorScale.from_values(
+            (a.measure(metric, self.per_capita) for a in self.prefix_activity.values()),
+            cap,
         )
         if self.zip_scales is not None:
             span = self.zip_scales.get(metric, self.per_capita)
@@ -326,6 +433,11 @@ class HeatmapView:
     @property
     def showing_zips(self) -> bool:
         return bool(self.visible_zips)
+
+    @property
+    def showing_prefixes(self) -> bool:
+        """The country view draws the 3-digit areas (when there are any)."""
+        return bool(self.prefixes) and not self.showing_zips
 
     @property
     def zip_states_needed(self) -> frozenset[str]:
@@ -360,14 +472,29 @@ class HeatmapView:
                 polygons.extend(self._zip_markers_for(code))
             self.zip_layer.polygons = polygons
             self._dirty.add(self.zip_layer)
-        self.scale = self.zip_scale if self.showing_zips else self.state_scale
-        if self.state_layer.polygon_labels == self.showing_zips:
-            self.state_layer.polygon_labels = not self.showing_zips
-            self._dirty.add(self.state_layer)
+            # What the card describes may not be drawn any more (a refresh
+            # can get here before the camera's own redraw does).
+            self._hovered = None
+            if self.hover_card.visible:
+                self.hover_card.visible = False
+                self._dirty.add(self.hover_card)
+        if self.showing_zips:
+            self.scale = self.zip_scale
+        elif self.showing_prefixes:
+            self.scale = self.prefix_scale
+        else:
+            self.scale = self.state_scale
+        if self.outline_layer.polygon_labels == self.showing_zips:
+            self.outline_layer.polygon_labels = not self.showing_zips
+            self._dirty.add(self.outline_layer)
+        if self.prefixes and self.prefix_layer.visible != self.showing_prefixes:
+            self.prefix_layer.visible = self.showing_prefixes
+            self._dirty.add(self.prefix_layer)
         if self.zoom_hint.visible == self.showing_zips:
             self.zoom_hint.visible = not self.showing_zips
             self._dirty.add(self.legend)
         self._color_zips()
+        self._color_prefixes()
         self._color_states()
         self._update_legend()
 
@@ -403,34 +530,57 @@ class HeatmapView:
                 marker.color = fill
             self._changed_zips.extend(markers)
 
+    def _color_prefixes(self) -> None:
+        """Recolor the 3-digit areas (hidden or not: they are few)."""
+        for code, markers in self._prefix_markers.items():
+            row = self.prefix_activity.get(code)
+            step = self.prefix_scale.step(
+                row.measure(self.metric, self.per_capita) if row else 0
+            )
+            # No payments (or no rate): let the faded state show through.
+            fill = ft.Colors.TRANSPARENT if step is None else PALETTE[step - 1]
+            if fill == self.prefix_fills[code]:
+                continue
+            self.prefix_fills[code] = fill
+            for marker in markers:
+                marker.color = fill
+            self._changed_prefixes.extend(markers)
+
     def _color_states(self) -> None:
         """State fills on the state scale: solid in the states view, faded
-        under zip codes. Under its zip codes the selected state is a plain
-        backdrop (white in light mode), so its zip codes without payments
-        read as empty rather than taking the state's color."""
+        under zip codes, a faint gray under the 3-digit areas. Under its zip codes the
+        selected state is a plain backdrop (white in light mode), so its zip
+        codes without payments read as empty rather than taking the
+        state's color."""
+        covered = self.showing_zips or self.showing_prefixes
         for abbr, markers in self._markers.items():
             row = self.activity.get(abbr)
             fill = self.state_scale.color(
                 row.measure(self.metric, self.per_capita) if row else 0, self.dark
             )
-            label = ft.Colors.WHITE if fill in _DARK_STEPS else ft.Colors.BLACK
             if self.showing_zips and abbr == self.selected:
                 fill = selected_backdrop(self.dark)
-            elif self.showing_zips and fill != no_data_color(self.dark):
+            elif self.showing_prefixes:
+                # Between the areas is land with no merchants: a faint gray,
+                # not the state's color (which would read as an area's).
+                fill = ft.Colors.with_opacity(STATE_FADE, no_data_color(self.dark))
+            elif covered and fill != no_data_color(self.dark):
                 fill = ft.Colors.with_opacity(STATE_FADE, fill)
             if fill == self.fills[abbr]:
                 continue
             self.fills[abbr] = fill
             for marker in markers:
                 marker.color = fill
-                if marker.label_text_style is not None:
-                    marker.label_text_style = ft.TextStyle(
-                        size=10, weight=ft.FontWeight.W_600, color=label
-                    )
             self._changed_states.extend(markers)
 
     def _update_legend(self) -> None:
-        key = (self.scale, self.metric, self.per_capita, self.showing_zips)
+        key = (
+            self.scale,
+            self.metric,
+            self.per_capita,
+            self.showing_zips,
+            self.showing_prefixes,
+        )
         if key == self._legend_key:
             return  # rebuilding the swatches would send them all again
         self._legend_key = key
@@ -448,7 +598,12 @@ class HeatmapView:
             if self.scale.capped:
                 high += "+"
             unit = " payments" if self.metric == "count" else ""
-            where = "zip code" if self.showing_zips else "state"
+            if self.showing_zips:
+                where = "zip code"
+            elif self.showing_prefixes:
+                where = "3-digit zip area"
+            else:
+                where = "state"
             if self.per_capita:
                 self.legend_range.value = (
                     f"{low} – {high}{unit} per 100k residents, by {where}"
@@ -459,11 +614,19 @@ class HeatmapView:
     def set_dark(self, dark: bool) -> None:
         self.dark = dark
         border = self._border()
-        for markers in self._markers.values():
-            for marker in markers:
-                marker.border_color = border
+        label = self._label_style()
+        for marker in self.outline_layer.polygons:
+            marker.border_color = border
+            if marker.label is not None:
+                marker.label_text_style = label
+        prefix_border = self._prefix_border()
+        for marker in self.prefix_layer.polygons:
+            marker.border_color = prefix_border
         self.no_data_swatch.bgcolor = no_data_color(dark)
-        self._dirty.update((self.state_layer, self.legend))
+        self._dirty.update(
+            (self.state_layer, self.outline_layer, self.legend)
+            + ((self.prefix_layer,) if self.prefixes else ())
+        )
         # Force the states to recolor (no-data gray depends on the theme).
         # Zip fills don't: palette colors or transparent in either theme,
         # and recoloring 33,500 polygons for nothing is slow.
@@ -504,6 +667,7 @@ class HeatmapView:
         controls = list(self._dirty)
         for layer, markers in (
             (self.state_layer, self._changed_states),
+            (self.prefix_layer, self._changed_prefixes),
             (self.zip_layer, self._changed_zips),
         ):
             if layer in self._dirty:
@@ -514,6 +678,7 @@ class HeatmapView:
                 controls.extend(markers)
         self._dirty.clear()
         self._changed_states.clear()
+        self._changed_prefixes.clear()
         self._changed_zips.clear()
         page = self._page()
         if controls and page is not None:
@@ -592,24 +757,33 @@ class HeatmapView:
             self._dirty.add(self.jumps)
 
     def _tap(self, e: fm.MapTapEvent) -> None:
-        """A drawn zip code opens its state's distribution popup; anywhere
-        else selects the state under the tap (or none). Both callbacks
-        send their own targeted updates."""
+        """A click or tap selects the state under it (or none, off the
+        map), which zooms in to its zip codes. The callback sends its own
+        targeted updates."""
         ft.context.disable_auto_update()
         lon, lat = e.coordinates.longitude, e.coordinates.latitude
-        hit = self._hit(lon, lat)
-        if hit is not None and hit[0] == "zip" and self._on_zip_tap is not None:
-            self._on_zip_tap(hit[1])
-            return
         shape = find_state_at(lon, lat, self.shapes)
         self._on_select(shape.abbr if shape else None)
 
-    def _hit(self, lon: float, lat: float) -> tuple[str, str] | None:
-        """What's under the pointer: a zip code (when shown), else a state."""
+    def _details(self, e: fm.MapTapEvent) -> None:
+        """A right-click or long press on a drawn 3-digit area or zip code
+        opens its details; elsewhere it does nothing."""
+        ft.context.disable_auto_update()
+        hit = self._hit(e.coordinates.longitude, e.coordinates.latitude)
+        if hit is not None and hit[0] != "state" and self._on_details is not None:
+            self._on_details(*hit)
+
+    def _hit(self, lon: float, lat: float) -> Hit | None:
+        """What's under the pointer: a zip code or 3-digit area (whichever
+        is shown), else a state."""
         if self.showing_zips:
             zip_shape = self.zip_index.find(lon, lat)
             if zip_shape is not None and zip_shape.zip in self._visible_set:
                 return ("zip", zip_shape.zip)
+        elif self.showing_prefixes:
+            prefix_shape = self.prefix_index.find(lon, lat)
+            if prefix_shape is not None:
+                return ("prefix", prefix_shape.prefix)
         shape = find_state_at(lon, lat, self.shapes)
         return ("state", shape.abbr) if shape else None
 
@@ -627,11 +801,15 @@ class HeatmapView:
         self.hover_card.update()
 
     def _show_hover(self, kind: str, key: str) -> None:
-        row: StateActivity | ZipActivity | None
+        row: StateActivity | ZipActivity | PrefixActivity | None
         if kind == "zip":
             shape = self.by_zip[key]
             row = self.zip_activity.get(key)
             self.hover_name.value = f"{key} · {shape.city}, {shape.state}"
+        elif kind == "prefix":
+            prefix = self.by_prefix[key]
+            row = self.prefix_activity.get(key)
+            self.hover_name.value = prefix_name(prefix)
         else:
             row = self.activity.get(key)
             self.hover_name.value = self.by_abbr[key].name

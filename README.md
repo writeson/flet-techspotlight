@@ -5,8 +5,8 @@
 A Flet 1.x demonstration app: a semi-realtime heatmap of synthetic medical
 payments across the US. A FastAPI backend generates 70–100 payments a
 second into SQLite and serves them over a REST API; the Flet app (desktop,
-web, iOS, Android) polls it every 20 s and colors a map of states and zip
-codes, with a side panel of KPIs and charts.
+web, iOS, Android) polls it every 5 s and colors a map of 3-digit zip
+areas and zip codes, with a side panel of KPIs and charts.
 
 ## Contents
 
@@ -16,7 +16,7 @@ codes, with a side panel of KPIs and charts.
     the backfill
   - [Frontend architecture](frontend/docs/architecture.md): the Flet app's
     modules, polling and refresh, the map, color scales, the side panel,
-    the zip-code popup and rendering performance
+    the details popup and rendering performance
   - Design references: [database design](docs/database-design.md),
     [backend implementation plan](docs/backend-implementation-plan.md),
     [frontend implementation plan](docs/frontend-implementation-plan.md)
@@ -91,34 +91,41 @@ than `localhost` because `localhost` resolves to IPv6 `::1` first, where
 another server on port 8000 (Docker Desktop, for example) may answer.
 Without the backend, the app shows "Offline" and keeps retrying.
 
-What you see: each state colored light yellow (fewest payments) to dark red (most), on
-a log scale, refreshed every 20 s. Pick a state, or zoom in to about state
-level, and the map switches to that area's zip codes on their own color
-scale (zoom back out for the states view). Every populated zip code (about
-33,500) has at least one merchant, so every one can light up. Zip codes
-without payments in the window are see-through, and the states underneath
-show their own state-level color, faded, except the selected state, which
-shows white (black in dark mode) so its empty zip codes stand out. The panel's **Measure** toggle switches from totals to rates
+What you see: the country divided into its 3-digit zip areas (every zip
+code sharing its first three digits, such as 100xx for Manhattan: about
+890 areas, roughly the USPS sectional centers), each colored light yellow
+(fewest payments) to dark red (most), on a log scale, refreshed every
+5 s, with the state borders and abbreviations on top. Land with no
+merchants between the areas is a faint gray. Click a state, pick it, or
+zoom in to about state level, and the map switches to that area's zip
+codes on their own color scale (zoom back out for the 3-digit areas).
+Every populated zip code (about 33,500) has at least one merchant, so
+every one can light up. Zip codes without payments in the window are
+see-through, and the states underneath show their own state-level color,
+faded, except the selected state, which shows white (black in dark mode)
+so its empty zip codes stand out. The panel's **Measure** toggle switches from totals to rates
 per 100k residents (2020 census), so populous states and zip codes stop
 dominating the map. Rates leave areas under 1,000 residents gray (mostly
 commercial zip codes, where a busy clinic would produce an absurd rate),
 and their color scale tops out at the 99th percentile. Pick a state in the dropdown
-or tap it on the map to outline it and filter the side panel (KPIs,
+or click (tap) it on the map to outline it, zoom in to it and filter the side panel (KPIs,
 per-minute chart, top zip codes, top merchants). Switch between payment count
 and dollar volume, and 5 min / 15 min / 1 h windows. AK / HI / US move the
 camera; the header has pause and light/dark mode. On desktop and web,
-hovering a state or zip code shows its numbers.
+hovering a 3-digit area or zip code shows its numbers.
 
-Tap a zip code on the map (when zip codes are showing) to open a popup
-comparing it with the rest of its state, for the current metric and
-measure. It updates with every refresh while open:
+Right-click a 3-digit area or a zip code (long-press on a phone or
+tablet) to open a popup comparing it with its peers, for the current
+metric and measure: a zip code with the rest of its state, a 3-digit area
+with every 3-digit area in the country. It updates with every refresh
+while open:
 
 - where it stands: "Busier than 72% of Colorado's zip codes · #82 of 522"
   (or "No payments, like 375 of Colorado's 522 zip codes")
-- the state's median, middle half (25th–75th percentile), max, and share
-  of zip codes with no payments
-- a bar chart of how many zip codes fall in each range, on a log scale
-  (a "none" bar, then 1, 2, 5, 10, 20, …), with the tapped zip code's bar
+- the peers' median, middle half (25th–75th percentile), max, and share
+  with no payments
+- a bar chart of how many fall in each range, on a log scale
+  (a "none" bar, then 1, 2, 5, 10, 20, …), with the clicked area's bar
   in red and the median's outlined. Payments are heavily skewed (many
   quiet zip codes, a few busy ones), so a linear scale or a bell curve
   would squeeze nearly everything against zero.
@@ -189,8 +196,8 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   (`http://127.0.0.1:8000`, OpenAPI docs at `/docs`, `GET /api/v1/health`).
   Inside the same process the generator (`generator.py`) runs as a periodic
   asyncio task, started and stopped by the app's lifespan. It inserts a
-  batch of 700–1000 payments every 10 seconds (70–100 a second), sized by
-  the time of day across the US. Each payment's timestamp is the current
+  batch of 70–100 payments every second, sized by the time of day across
+  the US, so totals grow smoothly rather than in steps. Each payment's timestamp is the current
   time minus its own random offset of up to the loop interval, so
   payments spread evenly over time with no trace of the batches. Merchants are
   chosen by practice size, zip code density, and a bell curve over 9-5
@@ -203,14 +210,15 @@ the Flet app's US payment heatmap (design: `docs/database-design.md`).
   `activity/zips`, `kpis`, `timeseries`, `merchants/top`; responses cached
   5 s; OpenAPI docs at `http://127.0.0.1:8000/docs`) from the same file,
   through a `mode=ro` SQLite connection. The app polls `/dashboard`, which
-  returns zip-code rows only for the states it draws (`zip_states`) plus
-  the country-wide zip color scale (`zip_scales`). The Flet app reads
-  only the API; its state and zip-code outlines ship with it
-  (`frontend/app/assets/geo/us_states.json` and `us_zips.json.gz`, from
-  `backend/tools/export_map_geometry.py`).
+  returns every state and 3-digit zip area (`prefixes`), zip-code rows
+  only for the states it draws (`zip_states`), plus the country-wide zip
+  color scale (`zip_scales`). The Flet app reads only the API; its state,
+  zip-code and 3-digit area outlines ship with it
+  (`frontend/app/assets/geo/us_states.json`, `us_zips.json.gz` and
+  `us_zip3.json.gz`, from `backend/tools/export_map_geometry.py`).
 - **Backfill**: `main.py --backfill MINUTES` inserts the payments the
   generator would have made over the last `MINUTES` wherever it made none
-  (every run of 2+ seconds without payments, except the last 10 s, which
+  (every run of 2+ seconds without payments, except the last second, which
   a running generator is about to fill), each batch sized for its own
   moment of the day, then exits. Safe to rerun or to run beside the
   generator: it never doubles anything up. With the Docker stack up, run

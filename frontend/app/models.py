@@ -60,6 +60,24 @@ class ZipActivity:
 
 
 @dataclass(frozen=True)
+class PrefixActivity:
+    """A 3-digit zip area: every zip code starting with ``prefix``."""
+
+    prefix: str
+    count: int
+    sum_cents: int
+    population: int | None = None
+
+    def value(self, metric: Metric) -> int:
+        return self.count if metric == "count" else self.sum_cents
+
+    def measure(self, metric: Metric, per_capita: bool = False) -> float | None:
+        """The total, or the rate per 100k residents (``None``: too few)."""
+        value = self.value(metric)
+        return per_capita_rate(value, self.population) if per_capita else value
+
+
+@dataclass(frozen=True)
 class ScaleRange:
     """Where a color scale starts and ends (see ``colors.ColorScale``)."""
 
@@ -137,6 +155,8 @@ class Dashboard:
     top_merchants: tuple[TopMerchant, ...]
     #: Over every zip code in the country; ``None`` from an older API.
     zip_scales: ZipScales | None = None
+    #: Every 3-digit zip area with payments (empty from an older API).
+    prefixes: tuple[PrefixActivity, ...] = ()
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Dashboard:
@@ -156,6 +176,7 @@ class Dashboard:
                 if data.get("zip_scales")
                 else None
             ),
+            prefixes=tuple(PrefixActivity(**p) for p in data.get("prefixes", [])),
         )
 
     def activity_by_state(self) -> dict[str, StateActivity]:
@@ -163,6 +184,9 @@ class Dashboard:
 
     def activity_by_zip(self) -> dict[str, ZipActivity]:
         return {z.zipcode: z for z in self.zips}
+
+    def activity_by_prefix(self) -> dict[str, PrefixActivity]:
+        return {p.prefix: p for p in self.prefixes}
 
 
 @dataclass(frozen=True)

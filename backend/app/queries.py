@@ -3,7 +3,7 @@ can be tested on its own."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy import event, text
@@ -87,6 +87,15 @@ class ZipActivityRow:
 
 
 @dataclass(frozen=True)
+class PrefixActivityRow:
+    """A 3-digit zip-code area: every zip code starting with ``prefix``."""
+
+    prefix: str
+    count: int
+    sum_cents: int
+
+
+@dataclass(frozen=True)
 class KpiRow:
     count: int
     sum_cents: int
@@ -134,6 +143,8 @@ class Populations:
 
     by_state: dict[str, int]
     by_zip: dict[str, int]
+    #: Per 3-digit zip-code area: the sum over its zip codes.
+    by_prefix: dict[str, int] = field(default_factory=dict)
 
     @property
     def total(self) -> int:
@@ -155,7 +166,10 @@ async def populations(engine: AsyncEngine) -> Populations:
             text("SELECT zcta5, population FROM zcta_density")
         )
         by_zip = {zcta: int(population or 0) for zcta, population in zips}
-    return Populations(by_state, by_zip)
+    by_prefix: dict[str, int] = {}
+    for zcta, population in by_zip.items():
+        by_prefix[zcta[:3]] = by_prefix.get(zcta[:3], 0) + population
+    return Populations(by_state, by_zip, by_prefix)
 
 
 def _state_filter(state: str | None) -> str:
@@ -247,6 +261,16 @@ class WindowTotals:
             entry[2] += cents
         rows = [ZipActivityRow(zipcode, *entry) for zipcode, entry in totals.items()]
         return sorted(rows, key=lambda r: (-r.count, r.zipcode))
+
+    def prefixes(self) -> list[PrefixActivityRow]:
+        """Per 3-digit zip-code area, busiest first."""
+        totals: dict[str, list[int]] = {}
+        for merchant, count, cents in self._rows():
+            entry = totals.setdefault(merchant.zipcode[:3], [0, 0])
+            entry[0] += count
+            entry[1] += cents
+        rows = [PrefixActivityRow(prefix, c, s) for prefix, (c, s) in totals.items()]
+        return sorted(rows, key=lambda r: (-r.count, r.prefix))
 
     def kpis(self, state: str | None) -> KpiRow:
         """Totals for one state or the whole country."""

@@ -11,7 +11,7 @@ backend process owns one SQLite database (schema by Alembic migrations in
 
 - `backend/app/` — a FastAPI app served by uvicorn (`main.py`), with the
   payments generator running inside it as a periodic asyncio task that
-  inserts 700–1000 `payments` rows every 10 seconds (70–100 a second), and a read-only REST
+  inserts 70–100 `payments` rows every second, and a read-only REST
   API under `/api/v1` (`health`, `states`, `dashboard`, `activity/states`,
   `kpis`, `timeseries`, `merchants/top`; responses cached 5 s). Each payment belongs to one of 40,000
   synthetic medical `merchants` (at least one in every populated zip code;
@@ -19,11 +19,13 @@ backend process owns one SQLite database (schema by Alembic migrations in
   practice size, zip code density, and a bell curve over 9–5 business hours
   in the merchant's time zone. Amounts are 1000–200000 cents, mostly
   1000–5000. Payments older than 24 h are deleted.
-- `frontend/app/` — the Flet app: a US map (flet-map) with each state's
-  polygon colored light yellow (low) to dark red (high), switching to zip-code polygons
-  when a state is selected or the map is zoomed in, and a side panel of KPIs and
-  charts (flet-charts). It **never opens the database**: it polls
-  `GET /api/v1/dashboard` every 20 s, at `http://127.0.0.1:8000`
+- `frontend/app/` — the Flet app: a US map (flet-map) with each 3-digit
+  zip area (zip codes merged by their first three digits, about 890)
+  colored light yellow (low) to dark red (high) under the state borders,
+  switching to zip-code polygons when a state is selected (click) or the
+  map is zoomed in; a right-click (long press on touch screens) opens an
+  area's details popup; and a side panel of KPIs and charts (flet-charts). It **never opens the database**: it polls
+  `GET /api/v1/dashboard` every 5 s, at `http://127.0.0.1:8000`
   (`http://10.0.2.2:8000` in the Android emulator). Design:
   `docs/frontend-implementation-plan.md`.
 
@@ -55,10 +57,11 @@ single root `uv.lock`:
   `load_state_boundaries.py`, `load_zcta_boundaries.py`), the merchant
   generator (`init_merchants.py`), `verify_zcta_population.py`,
   `export_map_geometry.py` (writes the app's simplified outlines,
-  `frontend/app/assets/geo/us_states.json` and `us_zips.json.gz` (gzipped:
-  plain JSON exceeds the 3000 KB large-file hook), which are
-  committed; rerun it after reloading merchants, since `us_zips.json.gz` holds
-  only the merchants' zip codes), `coverage.py` (its topology-preserving
+  `frontend/app/assets/geo/us_states.json`, `us_zips.json.gz` (gzipped:
+  plain JSON exceeds the 3000 KB large-file hook) and `us_zip3.json.gz`
+  (the zip codes merged into 3-digit areas), which are
+  committed; rerun it after reloading merchants, since `us_zips.json.gz` and
+  `us_zip3.json.gz` hold only the merchants' zip codes), `coverage.py` (its topology-preserving
   simplification: shared borders are simplified once so neighboring zip
   codes never overlap; never go back to simplifying each shape on its own)
   and `audit_dependencies.sh` (pip-audit loop).
@@ -74,10 +77,11 @@ single root `uv.lock`:
   `models.py`, `settings.py` (API address per platform, `HEATMAP_API_URL`
   override), `geometry.py` (bundled outlines, point-in-polygon, camera
   fitting), `colors.py` (palette, log-scale buckets), `app_state.py`,
-  `refresh.py` (20 s polling, backoff, pause), `stats.py` (zip-code
+  `refresh.py` (5 s polling, backoff, pause), `stats.py` (zip-code
   distribution statistics: quartiles, rank, log-scale bins; chart axis
-  ticks) and `zip_stats.py` (the bottom sheet a tapped zip code opens: its
-  rank in its state, median-based summary and a log-binned bar chart).
+  ticks) and `zip_stats.py` (the details bottom sheet a right-clicked zip
+  code or 3-digit area opens: its rank among its state's zip codes or the
+  country's 3-digit areas, median-based summary and a log-binned bar chart).
   `models`, `settings`, `geometry`, `colors`, `app_state`, `refresh` and
   `stats` don't import Flet. Plus
   `[tool.flet]` build config in its `pyproject.toml`. Build output
@@ -288,7 +292,8 @@ target another file.
 - **The dashboard's `zips` holds only the states in `zip_states`**; the map's
   zip color scale comes from `zip_scales` (country-wide, computed in
   `backend/app/api.py` with constants that must match the app's
-  `models.py`/`colors.py`).
+  `models.py`/`colors.py`). Its `prefixes` (3-digit zip areas) always cover
+  the whole country, like `states`, so the app computes their scale itself.
 - **Large-file hook**: `check-added-large-files` allows up to 3000 KB so
   README screenshots (~1–2 MB app captures) can be committed.
 

@@ -29,7 +29,7 @@ and generator specification) and the original
 ```mermaid
 flowchart LR
     subgraph proc["backend process (backend/app/main.py)"]
-        gen["PaymentGenerator.run_forever<br/>(asyncio task, every 10 s)"]
+        gen["PaymentGenerator.run_forever<br/>(asyncio task, every 1 s)"]
         api["FastAPI app<br/>/api/v1/*"]
         cache["ResponseCache<br/>(5 s per request)"]
         api --> cache
@@ -37,7 +37,7 @@ flowchart LR
     db[("database/heatmap_data.db<br/>SQLite, WAL mode")]
     gen -- "write engine<br/>INSERT batches, DELETE old" --> db
     cache -- "read engine<br/>mode=ro" --> db
-    app["Flet app"] -- "GET /api/v1/dashboard<br/>every 20 s" --> api
+    app["Flet app"] -- "GET /api/v1/dashboard<br/>every 5 s" --> api
     tools["backend/tools<br/>census loaders, merchants"] -- "one-off loads" --> db
     mig["backend/migrations<br/>Alembic"] -- "schema" --> db
 ```
@@ -137,11 +137,11 @@ sequenceDiagram
     participant Loop as run_forever (asyncio task)
     participant Build as build_batch
     participant DB as SQLite (write engine)
-    loop every 10 s on a fixed grid
+    loop every 1 s on a fixed grid
         Loop->>Build: world, rng, now, spread = interval
-        Build-->>Loop: 700-1000 payment rows
+        Build-->>Loop: 70-100 payment rows
         Loop->>DB: INSERT (one executemany, one transaction)
-        opt every 30th batch (5 min)
+        opt every 300th batch (5 min)
             Loop->>DB: DELETE payments older than 24 h, 50,000 rows per transaction
         end
     end
@@ -149,7 +149,7 @@ sequenceDiagram
 
 **Each batch** (`build_batch`):
 
-- **Size**: 700–1000 rows (70–100 payments a second), following national
+- **Size**: 70–100 rows a second, following national
   business-hours activity: smallest overnight, largest mid-day across the
   US, with ±10% random spread.
 - **Merchant**: chosen with weight `activity_weight × density_factor ×
@@ -172,8 +172,14 @@ monotonic clock, so insert time doesn't push later batches back. A batch
 that overruns its slot skips the missed slots instead of firing several
 back to back. A failed batch is logged and recorded (`/health` shows
 `last_error` and `consecutive_errors`), and the next slot runs as usual.
+Batches are small and run every second, so totals grow smoothly and each
+of the app's 5-second refreshes finds new payments. Merchant weights
+depend on the zone factors, which change once a minute, so a batch reuses
+the previous one's 40,000 cumulative weights (`_cumulative_weights`).
+Each batch is logged at DEBUG; INFO gets a one-line summary a minute.
 
-**Retention.** Every 30th batch deletes payments older than
+**Retention.** Every 5 minutes' worth of batches (`RETENTION_EVERY_SECONDS`;
+the 300th at one a second) deletes payments older than
 `--retention-hours` (24) in chunks of 50,000 rows, each its own
 transaction, to keep write locks short. Normally that is a few minutes'
 worth of rows. After the backend has been stopped for a long time, the
@@ -202,9 +208,13 @@ abbreviation, checked against `us_states`; unknown ones get a 422),
 
 - `states`: count, volume and population for every state, always the
   whole country so the map stays colored;
+- `prefixes`: count, volume and population for every 3-digit zip area
+  (zip codes grouped by their first three digits, about 890 rows, about
+  60 KB before gzip), also always the whole country: the map's country
+  view colors them, and the app works out their color scale itself.
+  Populations are the sum over each prefix's census ZCTAs;
 - `zips`: rows only for the states in `zip_states` (the ones the map
-  draws). All of them would be tens of thousands of rows; a states-view
-  poll is about 9 KB instead of 1.6 MB;
+  draws). All of them would be tens of thousands of rows (1.6 MB);
 - `zip_scales`: the color-scale range (low, high, capped) over **every**
   zip code in the country, for count, volume and both per-100k rates, so
   the app colors the zip codes it has on the national scale.
@@ -215,7 +225,7 @@ abbreviation, checked against `us_states`; unknown ones get a 422),
 - `as_of`, `latest_payment_at`.
 
 **How a dashboard is computed.** One query reads per-merchant totals for
-the window from the covering index (`queries.window_totals`). States, zip
+the window from the covering index (`queries.window_totals`). States, 3-digit areas, zip
 codes, KPIs and top merchants are then summed in Python from those totals
 and the merchant directory (read once and cached on the `Backend`, reread
 if an unknown merchant shows up). Census populations are likewise read
@@ -245,9 +255,9 @@ none, then exits:
 
 1. Reads the distinct seconds that already have payments in the window.
 2. `find_gaps`: every run of 2 or more empty seconds is a gap (at 70–100
-   payments a second, a lone empty second is chance). The last 10 seconds
-   are left out: a running generator's next batch is about to fill them.
-3. Fills each gap with one batch per 10 seconds, each built for its own
+   payments a second, a lone empty second is chance). The last second
+   (one loop interval) is left out: a running generator's next batch is about to fill them.
+3. Fills each gap with one batch per second (the loop interval), each built for its own
    moment (`build_batch(now=moment)`), so batch size and merchant mix
    follow the time of day as if the generator had been running.
 
@@ -267,9 +277,13 @@ README):
 - `init_merchants.py`: the 40,000 merchants (`--replace` regenerates them,
   which deletes every payment).
 - `export_map_geometry.py`: writes the app's bundled outlines,
-  `frontend/app/assets/geo/us_states.json` and `us_zips.json.gz` (only the
-  merchants' zip codes; rerun after reloading merchants). `coverage.py`
-  simplifies shared borders once, so neighboring zip codes never overlap.
+  `frontend/app/assets/geo/us_states.json`, `us_zips.json.gz` (only the
+  merchants' zip codes; rerun after reloading merchants) and
+  `us_zip3.json.gz` (those zip codes unioned by 3-digit prefix, each area
+  assigned to the state most of its zip codes are in and named after its
+  most populous zip code's city; `--only prefixes` rebuilds just this one).
+  `coverage.py` simplifies shared borders once, so neighboring zip codes
+  and areas never overlap.
 - `verify_zcta_population.py`: data checks against the real database.
 - `audit_dependencies.sh`: pip-audit over every project's locked
   dependencies (a pre-commit hook when dependencies change).

@@ -33,3 +33,8 @@ frontend/tests/build/
 
 # Claude Code local settings
 .claude/
+
+# Slidev presentation (presentation/): dependencies and builds
+presentation/node_modules/
+presentation/dist/
+presentation/.slidev/

@@ -26,9 +26,13 @@ and copies its zipcode and state. Each batch follows this pattern:
   procedures. About 85% of payments, and the mean, fall between 1000 and
   5000 cents.
 
+Batches are small and frequent (one a second) so the data grows
+smoothly rather than in 10-second steps, and the app's 5-second refreshes
+always find new payments.
+
 Rows older than ``RETENTION_HOURS`` are deleted every
-``RETENTION_EVERY_BATCHES`` batches, so the table does not grow without
-bound.
+``RETENTION_EVERY_SECONDS`` (counted in batches), so the table does not
+grow without bound.
 
 ``PaymentGenerator.run_forever`` is the periodic task. The FastAPI app
 (``api.py``) starts it at startup and cancels it at shutdown; ``main.py
@@ -61,11 +65,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 logger = logging.getLogger("heatmap-generator")
 
-POLL_SECONDS = 10.0
+POLL_SECONDS = 1.0
 
-# 70-100 payments a second at one batch per POLL_SECONDS (10 s).
-BATCH_MIN = 700
-BATCH_MAX = 1000
+# 70-100 payments a second at one batch per POLL_SECONDS (1 s).
+BATCH_MIN = 70
+BATCH_MAX = 100
 BATCH_SPREAD = 0.10  # random +/- added to the time-of-day activity (0..1)
 
 # Amounts in cents: lognormal body plus a log-uniform tail, redrawn until
@@ -87,7 +91,9 @@ BUSINESS_HOURS_SIGMA = 2.5
 BASE_ACTIVITY = 0.05
 
 RETENTION_HOURS = 24.0
-RETENTION_EVERY_BATCHES = 30  # every 5 minutes at 10 s per batch
+RETENTION_EVERY_SECONDS = 300.0  # every 5 minutes, whatever the interval
+#: Batches are logged one by one at DEBUG, and summed up at INFO this often.
+LOG_EVERY_SECONDS = 60.0
 RETENTION_CHUNK = 50_000  # rows per DELETE, to keep write locks short
 
 _ZONES = {
@@ -235,6 +241,30 @@ def draw_amount_cents(rng: random.Random) -> int:
             return int(value)
 
 
+#: The last merchant weights built: (world id, zone factors, cumulative).
+_weights_cache: tuple[int, tuple[float, ...], list[float]] | None = None
+
+
+def _cumulative_weights(world: World, now: datetime) -> list[float]:
+    """Each merchant's running total weight for ``rng.choices``.
+
+    Zone factors change only once a minute (``_zone_activity`` reads the
+    local hour and minute), so a batch a second reuses the previous
+    batch's weights instead of recomputing 40,000 of them.
+    """
+    global _weights_cache
+    factors = {zone: _zone_activity(zone, now) for zone in _ZONES}
+    key = tuple(factors[zone] for zone in _ZONES)
+    cached = _weights_cache
+    if cached is not None and cached[0] == id(world) and cached[1] == key:
+        return cached[2]
+    cumulative = list(
+        itertools.accumulate(m.base_weight * factors[m.zone] for m in world.merchants)
+    )
+    _weights_cache = (id(world), key, cumulative)
+    return cumulative
+
+
 def build_batch(
     world: World,
     rng: random.Random,
@@ -257,12 +287,7 @@ def build_batch(
     now = now or datetime.now(timezone.utc)
     size = batch_size(rng, world.zone_population, now) if size is None else size
     end = now.timestamp()
-    zone_factor = {zone: _zone_activity(zone, now) for zone in _ZONES}
-    cumulative = list(
-        itertools.accumulate(
-            m.base_weight * zone_factor[m.zone] for m in world.merchants
-        )
-    )
+    cumulative = _cumulative_weights(world, now)
     chosen = rng.choices(world.merchants, cum_weights=cumulative, k=size)
     return [
         {
@@ -410,24 +435,40 @@ class PaymentGenerator:
         self.retention_hours = retention_hours
         self.interval = interval
         self.status = GeneratorStatus()
+        #: Payments and cents since the last INFO summary.
+        self._logged = [0, 0, 0]  # batches, payments, cents
 
     async def run_batch(self, batch_number: int) -> int:
         """Insert one batch, plus the retention purge when it is due.
 
         :param batch_number: 1-based; the purge runs every
-            ``RETENTION_EVERY_BATCHES`` batches.
+            ``RETENTION_EVERY_SECONDS`` worth of batches.
         :returns: The number of payments inserted.
         """
         batch = build_batch(self.world, self.rng, spread=self.interval)
         await insert_payments(self.engine, batch)
         total_cents = sum(row["amount_cents"] for row in batch)
-        logger.info(
+        logger.debug(
             "inserted %d payments ($%.2f, average $%.2f)",
             len(batch),
             total_cents / 100,
             total_cents / 100 / len(batch),
         )
-        if self.retention_hours > 0 and batch_number % RETENTION_EVERY_BATCHES == 0:
+        logged = self._logged
+        logged[0] += 1
+        logged[1] += len(batch)
+        logged[2] += total_cents
+        if logged[0] >= max(1, round(LOG_EVERY_SECONDS / self.interval)):
+            logger.info(
+                "inserted %d payments in %d batches ($%.2f, average $%.2f)",
+                logged[1],
+                logged[0],
+                logged[2] / 100,
+                logged[2] / 100 / max(logged[1], 1),
+            )
+            self._logged = [0, 0, 0]
+        purge_every = max(1, round(RETENTION_EVERY_SECONDS / self.interval))
+        if self.retention_hours > 0 and batch_number % purge_every == 0:
             cutoff = int(time.time() - self.retention_hours * 3600)
             deleted = await delete_old_payments(self.engine, cutoff)
             if deleted:
@@ -505,7 +546,8 @@ async def run(
     )
     try:
         if once:
-            await generator.run_batch(1)
+            size = await generator.run_batch(1)
+            logger.info("inserted %d payments", size)
         else:
             await generator.run_forever()
     finally:

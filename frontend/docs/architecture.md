@@ -19,7 +19,7 @@ which records the design decisions and measurements in detail.
 - [The map](#the-map)
 - [Color scales](#color-scales)
 - [The side panel](#the-side-panel)
-- [The zip-code popup](#the-zip-code-popup)
+- [The details popup](#the-details-popup)
 - [Rendering performance](#rendering-performance)
 - [Platforms and the API address](#platforms-and-the-api-address)
 - [Packaging](#packaging)
@@ -31,29 +31,29 @@ which records the design decisions and measurements in detail.
 flowchart TB
     api["backend<br/>GET /api/v1/dashboard"]
     subgraph app["Flet app (frontend/app)"]
-        refresher["Refresher<br/>20 s loop, backoff, pause"]
+        refresher["Refresher<br/>5 s loop, backoff, pause"]
         client["ApiClient<br/>httpx → dataclasses"]
         state["AppState<br/>filters, last dashboard, status"]
         happ["HeatmapApp (main.py)<br/>wiring, push()"]
-        map["HeatmapView (heatmap.py)<br/>states / zip codes, legend, hover"]
+        map["HeatmapView (heatmap.py)<br/>3-digit areas / zip codes, legend, hover"]
         panel["Panel (panel.py)<br/>filters, KPIs, charts, top lists"]
-        sheet["ZipStatsSheet (zip_stats.py)<br/>zip-code popup"]
-        assets[("assets/geo<br/>us_states.json<br/>us_zips.json.gz")]
+        sheet["ZipStatsSheet (zip_stats.py)<br/>details popup"]
+        assets[("assets/geo<br/>us_states.json<br/>us_zips.json.gz<br/>us_zip3.json.gz")]
     end
     refresher --> happ
     happ --> client --> api
     client --> state
     happ --> map & panel & sheet
     assets --> map
-    map -- "tap a state / zip code,<br/>camera moved" --> happ
+    map -- "click a state, right-click an area,<br/>camera moved" --> happ
     panel -- "filter changed" --> happ
 ```
 
 - **One request per refresh.** `/api/v1/dashboard` returns everything a
-  refresh needs: per-state activity, zip codes for the states on screen,
+  refresh needs: per-state and per-3-digit-area activity, zip codes for the states on screen,
   the national zip color scale, KPIs, the per-minute series and top
   merchants.
-- **Outlines ship with the app.** State and zip-code polygons are bundled
+- **Outlines ship with the app.** State, zip-code and 3-digit area polygons are bundled
   assets, so the API sends only numbers.
 - **Targeted updates.** Changes are sent to Flutter control by control,
   never as a whole-page update ([Rendering performance](#rendering-performance)).
@@ -68,9 +68,9 @@ package):
 | `main.py` | `HeatmapApp`: builds the page, wires callbacks, refresh, `push()` | yes |
 | `heatmap.py` | `HeatmapView`: the map, its layers, legend, hover card, AK/HI/US chips, camera | yes |
 | `panel.py` | `Panel`: filters, KPI tiles, per-minute line chart, top states/zip codes bar chart, top merchants | yes |
-| `zip_stats.py` | `ZipStatsSheet`: the zip-code popup (bottom sheet) | yes |
+| `zip_stats.py` | `ZipStatsSheet`: the details popup (bottom sheet) for a zip code or 3-digit area | yes |
 | `api_client.py` | `ApiClient`: async httpx calls (5 s timeout), JSON → `models.py` | no |
-| `models.py` | dataclasses for the API's JSON: `Dashboard`, `StateActivity`, `ZipActivity`, `ZipScales`, `Kpis`, ... | no |
+| `models.py` | dataclasses for the API's JSON: `Dashboard`, `StateActivity`, `PrefixActivity`, `ZipActivity`, `ZipScales`, `Kpis`, ... | no |
 | `app_state.py` | `AppState`: selected state, metric, per-capita, window, Aspen-only, paused, dark, last dashboard, online status | no |
 | `refresh.py` | `Refresher` (the polling loop) and `Backoff` | no |
 | `settings.py` | API address per platform, `HEATMAP_API_URL` override, refresh interval, windows | no |
@@ -91,7 +91,9 @@ dependencies. Runtime dependencies: `flet`, `flet-map`, `flet-charts`,
 1. Picks the API address for the platform (`settings.api_base_url`).
 2. Loads the bundled outlines: 51 state shapes (`us_states.json`) and
    about 33,500 zip-code shapes (`us_zips.json.gz`, gzipped to stay under
-   the repo's 3 MB file limit; only zip codes with merchants).
+   the repo's 3 MB file limit; only zip codes with merchants), and those
+   zip codes merged into about 890 3-digit areas (`us_zip3.json.gz`,
+   about 26,000 points).
 3. Builds `HeatmapView`, `Panel` and `ZipStatsSheet`, the status line,
    the pause and theme buttons, and an error banner.
 4. Starts the `Refresher` loop.
@@ -111,7 +113,7 @@ sequenceDiagram
     participant C as ApiClient
     participant API as backend
     participant V as HeatmapView / Panel / popup
-    loop every 20 s (or at once after wake())
+    loop every 5 s (or at once after wake())
         R->>A: refresh()
         A->>C: dashboard(window, state, metric, top, brand,<br/>zip_states = map.zip_states_needed)
         C->>API: GET /api/v1/dashboard
@@ -123,7 +125,7 @@ sequenceDiagram
     end
 ```
 
-- **`Refresher`** waits 20 s after a success, or backs off after a
+- **`Refresher`** waits 5 s after a success, or backs off after a
   failure (5, 10, 20, ... up to 60 s). `wake()` cuts the wait short, so a
   filter change refreshes at once; a wake during a refresh queues one more
   pass instead of a second request alongside it. Pause waits for
@@ -133,7 +135,7 @@ sequenceDiagram
 - **Zip codes on demand.** The map reports `zip_states_needed` (the
   selected state, or the states of the zip codes in view). The app sends
   those as `zip_states`; when the camera brings in a state the data
-  doesn't cover, it refreshes at once instead of in up to 20 s.
+  doesn't cover, it refreshes at once instead of in up to 5 s.
 - **Status.** The header line reads Connecting…, Live, Paused,
   Generator stopped (no new payments for 60 s, from `latest_payment_at`)
   or Offline, with the last update time. Its dot is green when live, amber
@@ -151,8 +153,10 @@ polygon layers, so it needs no network access beyond the API.
 ```mermaid
 flowchart TB
     subgraph layers["Map layers, bottom to top"]
-        s["state_layer: 1 marker per state polygon part<br/>(faded under zip codes)"]
+        s["state_layer: 1 marker per state polygon part<br/>(faint gray under the areas, faded under zip codes)"]
+        p["prefix_layer: every 3-digit area<br/>(hidden while zip codes show)"]
         z["zip_layer: zip codes in view only"]
+        o["outline_layer: state borders and abbreviations"]
         sel["selection_layer: the selected state's outline"]
     end
     subgraph overlays["Overlays"]
@@ -162,21 +166,34 @@ flowchart TB
     end
 ```
 
-- **Two levels, chosen by the camera.** Zoomed out: states, on a scale
-  over every state. Once a state is selected or the zoom reaches about
-  state level (`ZIP_MIN_ZOOM` 5.5): zip codes. About 33,500 zip codes are
+- **Two levels, chosen by the camera.** Zoomed out: the 3-digit zip
+  areas, all of them, on a scale over every area (computed in the app:
+  the dashboard carries every area, like every state). Areas without
+  payments and the land between areas (no merchants) show the states
+  underneath, a faint gray. The state borders and abbreviations are a
+  layer above, so they stay readable over any color. Once a state is
+  selected or the zoom reaches about state level (`ZIP_MIN_ZOOM` 5.5):
+  zip codes, and the area layer is hidden. About 33,500 zip codes are
   too many to draw at once, so the zip layer holds only those in view (at
   most 4,000; with a state selected, only that state's), rebuilt 0.3 s
   after the camera stops moving. Zip codes without payments are
   see-through, showing their state's color faded underneath; the selected
   state shows white (black in dark mode) under its empty zip codes.
-- **Hit testing.** `ZipIndex` buckets zip bounding boxes on a 1° grid, so
-  a pointer or tap finds its zip code without testing all of them.
-- **Taps.** A tap on a drawn zip code opens the zip-code popup; anywhere
-  else selects the state under it (or clears the selection).
-- **Hover** (desktop and web): a card with the name, payments and volume,
-  plus the per-100k rate when that measure is on; updated only when the
-  pointer crosses into another area.
+- **Hit testing.** `AreaIndex` (`ZipIndex`, `PrefixIndex`) buckets
+  bounding boxes on a 1° grid, so a pointer or tap finds its zip code or
+  3-digit area without testing all of them.
+- **Clicks.** A click or tap selects the state under it (or clears the
+  selection off the map), which zooms in to its zip codes. A right-click
+  (`on_secondary_tap`), or a long press on touch screens
+  (`on_long_press`), on a drawn 3-digit area or zip code opens the
+  details popup. On the web, the app disables the browser's own context
+  menu (`ft.BrowserContextMenu`) so the right-click reaches the map.
+- **Hover** (desktop and web): a card with the name ("112xx · New York,
+  NY" for a 3-digit area: its prefix and its most populous zip code's
+  city), payments and volume, the per-100k rate when that measure is on,
+  and a hint (click to zoom in, right-click for details); updated only
+  when the pointer crosses into another area, and hidden when the view
+  switches between areas and zip codes.
 - **Camera.** flet-map can't fit bounds after it starts, so `geometry.py`
   computes a Web Mercator center and zoom for a bounding box and the
   map's measured size, and the view calls `move_to`. Selecting a state
@@ -184,7 +201,7 @@ flowchart TB
   map, a resize refits it (phones report their real size after the first
   frame).
 - **Overlays.** The legend shows the scale and unit and a "zoom in" hint
-  in the states view. On narrow maps (< 600 px) the AK/HI/US chips move
+  in the 3-digit area view. On narrow maps (< 600 px) the AK/HI/US chips move
   to the top so they don't cover the legend.
 
 ## Color scales
@@ -225,11 +242,13 @@ flowchart TB
   `stats.axis_ticks` picks a round step (1, 2, 2.5 or 5 × 10ⁿ) and the
   charts set it as the spacing, so every label shows.
 
-## The zip-code popup
+## The details popup
 
 `zip_stats.py`, `ZipStatsSheet`, with the statistics in `stats.py`.
-Tapping a drawn zip code opens a bottom sheet comparing it with the other
-zip codes in its state, for the current metric and measure:
+Right-clicking (or long-pressing) a drawn zip code opens a bottom sheet
+comparing it with the other zip codes in its state; a 3-digit area, with
+every 3-digit area in the country (a state has too few areas for a
+useful chart). Both follow the current metric and measure:
 
 - **Where it stands**: "Busier than 72% of Colorado's zip codes · #82 of
   522" (equal values share a rank), or "No payments, like 375 of
@@ -237,7 +256,7 @@ zip codes in its state, for the current metric and measure:
 - **Numbers**: zip codes, median, middle half (25th–75th percentile),
   max, share with no payments.
 - **Chart**: zip codes per log-scale bin: a "none" bar, then bins growing
-  1-2-5-10 (`stats.log_bins`), with the tapped zip code's bar red and the
+  1-2-5-10 (`stats.log_bins`), with the clicked area's bar red and the
   median's outlined.
 
 Payments per zip code are heavily skewed (they follow practice size and
@@ -306,7 +325,7 @@ backend, the app shows "Offline" and keeps retrying with backoff.
 - **Unit tests** (`test_logic.py`): models and fixture parsing, the API
   client, colors and scales, geometry and camera fitting, the refresher
   and backoff, the map's state (which zip codes it draws and needs,
-  `flush()` sending only what changed, tap routing), the statistics and
+  `flush()` sending only what changed, click and right-click routing), the statistics and
   the popup's contents. No Flutter host needed.
 - **UI tests** (`test_app_ui.py`): flet 1.1.4 runs them in **device
   mode**, the app inside the provisioned Flutter test host with its own

@@ -2,7 +2,7 @@
 
 By default this serves the REST API (``api.py``) with uvicorn, and the
 payments generator (``generator.py``) runs inside the same process as a
-periodic task, inserting a batch every 10 seconds. The OpenAPI docs are at
+periodic task, inserting a batch every second. The OpenAPI docs are at
 ``http://<host>:<port>/docs``.
 
 Usage (from the repo root):

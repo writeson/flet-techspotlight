@@ -91,6 +91,18 @@ class ZipActivity(BaseModel):
     )
 
 
+class PrefixActivity(BaseModel):
+    prefix: str = Field(
+        description="First three digits of a zip code: every zip code starting "
+        "with them (roughly a USPS sectional center's area)"
+    )
+    count: int
+    sum_cents: int
+    population: int | None = Field(
+        default=None, description="2020 census residents of its zip codes"
+    )
+
+
 class ZipActivityResponse(BaseModel):
     """``GET /api/v1/activity/zips``."""
 
@@ -196,6 +208,11 @@ class Dashboard(BaseModel):
     )
     zip_scales: ZipScales = Field(
         description="Color scale ranges over every zip code in the country"
+    )
+    prefixes: list[PrefixActivity] = Field(
+        description="Every 3-digit zip-code area with payments in the window, "
+        "busiest first, regardless of the selected state (the map's country "
+        "view colors all of them)"
     )
     kpis: Kpis = Field(description="Totals for the selected state, or the US")
     timeseries: list[MinutePoint] = Field(

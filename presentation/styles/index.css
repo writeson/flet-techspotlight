@@ -1,0 +1,150 @@
+/* The deck's look, carried over from presentation.html. The canvas is
+   1920 × 1080 (canvasWidth in slides.md), so the pixel sizes are the
+   original's. */
+
+:root {
+  --navy: #0F1B2D;
+  --navy-2: #182840;
+  --cream: #F4F1EA;
+  --cream-2: #E9E4D8;
+  --ink: #1C2433;
+  --ink-soft: #4A5568;
+  --mist: #B9C4D4;
+  --bad: #B8560F;
+  --bad-on-dark: #F5A04A;
+  --good: #1F6FB2;
+  --good-on-dark: #7DB8F0;
+  --sans: 'IBM Plex Sans', Arial, sans-serif;
+  --mono: 'JetBrains Mono', 'Courier New', monospace;
+}
+
+/* Every slide. Per-slide frontmatter `class:` adds dark, alt, center,
+   between or row. */
+.slidev-layout {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 128px;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--sans);
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  overflow: hidden;
+}
+.slidev-layout.dark { background: var(--navy); color: var(--cream); }
+.slidev-layout.alt { background: var(--cream-2); }
+.slidev-layout.center { justify-content: center; gap: 48px; }
+.slidev-layout.between { justify-content: space-between; }
+.slidev-layout.row { flex-direction: row; gap: 72px; }
+
+.slidev-layout h1 { font-size: 120px; font-weight: 700; line-height: 1.02; letter-spacing: -2px; margin: 0; }
+.slidev-layout h2 { font-size: 64px; font-weight: 700; line-height: 1.1; letter-spacing: -1px; margin: 0; }
+.slidev-layout h3 { font-size: 40px; font-weight: 600; line-height: 1.2; margin: 0; }
+.slidev-layout p { font-size: 30px; line-height: 1.45; margin: 0; }
+.slidev-layout b { font-weight: 700; }
+
+.eyebrow { font-family: var(--mono); font-size: 26px !important; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--bad); }
+.dark .eyebrow { color: var(--bad-on-dark); }
+.eyebrow.fix { color: var(--good); }
+.dark .eyebrow.fix { color: var(--good-on-dark); }
+
+.lede { font-size: 36px !important; line-height: 1.4; color: var(--ink-soft); max-width: 1400px; }
+.dark .lede { color: var(--mist); }
+
+.head { display: flex; flex-direction: column; gap: 16px; }
+.mono { font-family: var(--mono); }
+
+/* code panels */
+.code { background: var(--navy); color: var(--cream); border-radius: 20px; padding: 36px 44px; display: flex; flex-direction: column; gap: 4px; }
+.dark .code { background: var(--navy-2); }
+.slidev-layout .code p { font-family: var(--mono); font-size: 26px; line-height: 1.5; white-space: nowrap; }
+.code .c { color: #8FA0B8; }
+.code .bad { color: var(--bad-on-dark); }
+.code .ok { color: var(--good-on-dark); }
+.slidev-layout .code .label { font-family: var(--mono); font-size: 24px; color: #8FA0B8; margin-bottom: 8px; }
+
+/* two columns */
+.cols { display: flex; gap: 56px; flex: 1; }
+.cols > div { flex: 1; display: flex; flex-direction: column; gap: 24px; }
+
+/* stat cards */
+.cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; }
+.card { background: var(--navy-2); border-radius: 20px; padding: 32px 36px; display: flex; flex-direction: column; gap: 12px; }
+.slidev-layout .card .num { font-size: 56px; font-weight: 700; line-height: 1; color: var(--bad-on-dark); letter-spacing: -1px; }
+.slidev-layout .card .what { font-size: 28px; line-height: 1.35; color: var(--cream); font-weight: 600; }
+
+/* before -> after metric strip */
+.metrics { display: flex; gap: 28px; }
+.metric { flex: 1; border-top: 6px solid var(--good); padding-top: 20px; display: flex; flex-direction: column; gap: 8px; }
+.metric.bad { border-top-color: var(--bad); }
+.slidev-layout .metric .val { font-size: 56px; font-weight: 700; line-height: 1.05; letter-spacing: -1px; }
+.metric .val.bad { color: var(--bad-on-dark); }
+.metric .val.good { color: var(--good-on-dark); }
+.slidev-layout .metric .lbl { font-size: 24px; color: var(--ink-soft); line-height: 1.35; }
+.dark .metric .lbl { color: var(--mist); }
+
+.slidev-layout .footnote { font-size: 24px; color: var(--ink-soft); }
+.dark .footnote { color: var(--mist); }
+.slidev-layout .folder { font-family: var(--mono); font-size: 24px; color: var(--ink-soft); }
+.dark .folder { color: var(--mist); }
+.slidev-layout .muted { color: var(--mist); }
+.slidev-layout .muted b { color: var(--cream); }
+
+/* journey bars */
+.bars { display: flex; flex-direction: column; gap: 14px; }
+.bar { display: flex; align-items: center; gap: 24px; }
+.slidev-layout .bar .name { font-family: var(--mono); font-size: 24px; width: 360px; color: var(--mist); }
+.bar .fill { height: 44px; border-radius: 6px; background: var(--bad-on-dark); }
+.bar .fill.good { background: var(--good-on-dark); }
+.slidev-layout .bar .size { font-size: 28px; font-weight: 700; color: var(--cream); white-space: nowrap; }
+
+/* layer stack */
+.stack { display: flex; flex-direction: column; gap: 0; }
+.layer { display: flex; justify-content: space-between; align-items: center; padding: 0 28px; border-radius: 10px; margin-top: 8px; }
+.slidev-layout .layer p { font-family: var(--mono); font-size: 24px; }
+.layer .sz { font-weight: 700; }
+.layer.base { background: #2B3C57; color: var(--cream); }
+.layer.big { background: var(--bad-on-dark); color: var(--navy); }
+.layer.thin { background: #314566; color: var(--cream); }
+.layer.ghost { background: transparent; border: 3px dashed var(--mist); color: var(--mist); }
+
+/* tables */
+.slidev-layout table { font-size: 28px; color: var(--ink); width: 100%; border-collapse: collapse; }
+.dark table { color: var(--cream) !important; }
+.slidev-layout th { text-align: left; font-weight: 700; padding: 6px 8px 6px 0; }
+.slidev-layout td { padding: 6px 8px 6px 0; }
+.slidev-layout td.was { color: var(--bad); }
+.slidev-layout td.now { color: var(--good); }
+.dark td.was { color: var(--bad-on-dark) !important; }
+.dark td.now { color: var(--good-on-dark) !important; }
+
+/* checklist (components/Check.vue) */
+.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 64px; margin-top: 16px; }
+.check { display: flex; gap: 20px; align-items: flex-start; }
+.xicon { color: var(--good); width: 40px; height: 40px; flex-shrink: 0; margin-top: 2px; }
+.slidev-layout .check p { font-size: 28px; line-height: 1.4; }
+.check b { color: var(--ink); }
+
+/* Arrival motion: cards, metrics, bars, layers and checks rise in one
+   after another (--i) each time their slide comes up. A slide that isn't
+   showing is display: none, and CSS animations restart when it shows. */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.card, .metric, .bar, .layer, .check {
+  animation: rise 500ms ease-out both;
+  animation-delay: calc(var(--i, 0) * 110ms);
+}
+.checks > :nth-child(1) { --i: 1; } .checks > :nth-child(2) { --i: 2; }
+.checks > :nth-child(3) { --i: 3; } .checks > :nth-child(4) { --i: 4; }
+.checks > :nth-child(5) { --i: 5; } .checks > :nth-child(6) { --i: 6; }
+.checks > :nth-child(7) { --i: 7; } .checks > :nth-child(8) { --i: 8; }
+.checks > :nth-child(9) { --i: 9; } .checks > :nth-child(10) { --i: 10; }
+
+/* Exports and the overview show every item in place. */
+@media print {
+  * { animation: none !important; transition: none !important; }
+}
+.slidev-page-overview *, .slidev-print * { animation: none !important; }

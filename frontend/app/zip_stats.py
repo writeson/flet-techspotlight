@@ -1,10 +1,11 @@
-"""The zip-code distribution popup: tap a zip code on the map to see where
-it stands among the zip codes of its state for the current metric (its rank
-and the share it beats), their median, middle half, maximum and share with
-no payments, and a bar chart of how many zip codes fall in each log-scale
-bin, with the tapped zip code's bar and the median's marked. ``HeatmapApp``
-recomputes it on every refresh while it is open. The statistics themselves
-are in ``stats.py``.
+"""The details popup: right-click (or long-press) an area on the map to see
+where it stands among its peers for the current metric (its rank and the
+share it beats), their median, middle half, maximum and share with no
+payments, and a bar chart of how many fall in each log-scale bin, with its
+bar and the median's marked. A zip code is compared with the zip codes of
+its state; a 3-digit zip area with every 3-digit area in the country.
+``HeatmapApp`` recomputes it on every refresh while it is open. The
+statistics themselves are in ``stats.py``.
 """
 
 from __future__ import annotations
@@ -15,8 +16,17 @@ import flet as ft
 import flet_charts as fch
 
 from colors import format_value
-from models import Metric, ZipActivity
-from stats import Bin, Summary, axis_ticks, log_bins, standing, summarize, zip_values
+from models import Metric
+from stats import (
+    Bin,
+    Measured,
+    Summary,
+    axis_ticks,
+    log_bins,
+    standing,
+    summarize,
+    zip_values,
+)
 
 BAR_COLOR = ft.Colors.PRIMARY
 TAPPED_COLOR = ft.Colors.RED
@@ -27,8 +37,8 @@ class ZipStatsSheet:
     """A bottom sheet; ``show`` fills it, ``HeatmapApp`` opens it."""
 
     def __init__(self, on_dismiss: Callable[[], None] | None = None) -> None:
-        self.state: str | None = None
-        self.zip: str | None = None
+        #: ("zip", "11226") or ("prefix", "112") while open.
+        self.area: tuple[str, str] | None = None
         self._on_dismiss = on_dismiss
         self.title = ft.Text(
             key="zip_stats_title", theme_style=ft.TextThemeStyle.TITLE_MEDIUM
@@ -40,24 +50,14 @@ class ZipStatsSheet:
         self.numbers = ft.Row(
             key="zip_stats_numbers", wrap=True, spacing=16, run_spacing=6
         )
-        self.empty = ft.Text(
-            "No zip codes to measure yet.", key="zip_stats_empty", visible=False
-        )
+        self.empty = ft.Text("", key="zip_stats_empty", visible=False)
         self.chart = fch.BarChart(
             height=200,
             interactive=True,
             left_axis=fch.ChartAxis(label_size=36),
             bottom_axis=fch.ChartAxis(label_size=24),
         )
-        self.key = ft.Row(
-            [
-                _swatch("Zip codes", BAR_COLOR),
-                _swatch("This zip code's bar", TAPPED_COLOR),
-                _swatch("The median's bar", None),
-            ],
-            wrap=True,
-            spacing=14,
-        )
+        self.key = ft.Row(wrap=True, spacing=14)
         self.note = ft.Text(size=11, italic=True, color=ft.Colors.ON_SURFACE_VARIANT)
         self.body = ft.Column(
             [
@@ -87,51 +87,62 @@ class ZipStatsSheet:
 
     @property
     def is_open(self) -> bool:
-        return self.state is not None
+        return self.area is not None
 
     def _dismissed(self) -> None:
         # Nothing on the page changes: skip the whole-page auto-update.
         ft.context.disable_auto_update()
-        self.state = self.zip = None
+        self.area = None
         if self._on_dismiss is not None:
             self._on_dismiss()
 
     def show(
         self,
         *,
-        zip_code: str,
-        state: str,
-        state_name: str,
-        city: str,
+        kind: str,
+        code: str,
+        name: str,
+        group: str,
+        group_possessive: str,
+        noun: str,
         codes: Iterable[str],
-        rows: Mapping[str, ZipActivity],
+        rows: Mapping[str, Measured],
         metric: Metric,
         per_capita: bool,
     ) -> None:
-        """Fill the sheet for the zip codes ``codes`` of ``state``, with
-        ``zip_code`` (the one tapped) marked."""
-        self.state, self.zip = state, zip_code
+        """Fill the sheet for the areas ``codes``, with ``code`` (the one
+        clicked) marked.
+
+        :param kind: ``"zip"`` or ``"prefix"``: what ``code`` is.
+        :param name: The clicked area, e.g. ``"11226 · Brooklyn"``.
+        :param group: Where its peers are, e.g. ``"Colorado"``.
+        :param group_possessive: e.g. ``"Colorado's"`` or ``"the country's"``.
+        :param noun: What the areas are, singular, e.g. ``"zip code"``.
+        """
+        self.area = (kind, code)
+        nouns = f"{noun}s"
         values = zip_values(codes, rows, metric, per_capita)
         summary = summarize(values)
         what = "Volume" if metric == "volume" else "Payments"
         self.title.value = (
-            f"{what} per 100k residents by zip code · {state_name}"
+            f"{what} per 100k residents by {noun} · {group}"
             if per_capita
-            else f"{what} per zip code · {state_name}"
+            else f"{what} per {noun} · {group}"
         )
-        row = rows.get(zip_code)
+        row = rows.get(code)
         mine = (
             row.measure(metric, per_capita)
             if row is not None
             else (None if per_capita else 0.0)
         )
-        self.subtitle.value = f"{zip_code} · {city}: " + (
+        self.subtitle.value = f"{name}: " + (
             format_value(mine, metric, per_capita)
             if mine is not None
             else "too few residents to rate"
         )
-        self.standing.value = _standing_text(values, mine, state_name)
+        self.standing.value = _standing_text(values, mine, group_possessive, nouns)
         self.standing.visible = bool(self.standing.value)
+        self.empty.value = f"No {nouns} to measure yet."
         self.empty.visible = summary is None
         self.chart.visible = self.key.visible = summary is not None
         if summary is None:
@@ -140,10 +151,15 @@ class ZipStatsSheet:
             return
         self.numbers.controls = [
             _number(label, text)
-            for label, text in _summary_texts(summary, metric, per_capita)
+            for label, text in _summary_texts(summary, metric, per_capita, nouns)
         ]
-        self.note.value = _note(per_capita)
-        self._draw(values, summary, mine, metric, per_capita)
+        self.key.controls = [
+            _swatch(nouns.capitalize(), BAR_COLOR),
+            _swatch(f"This {noun}'s bar", TAPPED_COLOR),
+            _swatch("The median's bar", None),
+        ]
+        self.note.value = _note(per_capita, nouns)
+        self._draw(values, summary, mine, metric, per_capita, noun)
 
     def _draw(
         self,
@@ -152,6 +168,7 @@ class ZipStatsSheet:
         mine: float | None,
         metric: Metric,
         per_capita: bool,
+        noun: str,
     ) -> None:
         # Counts are whole; volumes (cents) and rates aren't.
         whole = metric == "count" and not per_capita
@@ -177,7 +194,7 @@ class ZipStatsSheet:
                         if b.holds(summary.median)
                         else None,
                         tooltip=f"{_range_text(b, metric, per_capita, whole)}: "
-                        f"{b.count:,} zip code{'' if b.count == 1 else 's'}",
+                        f"{b.count:,} {noun}{'' if b.count == 1 else 's'}",
                     )
                 ],
             )
@@ -215,29 +232,32 @@ class ZipStatsSheet:
         )
 
 
-def _standing_text(values: list[float], mine: float | None, state_name: str) -> str:
+def _standing_text(
+    values: list[float], mine: float | None, group_possessive: str, nouns: str
+) -> str:
     if mine is None or not values:
         return ""
     if mine == 0:
         zeros = sum(1 for v in values if v == 0)
         return (
-            f"No payments, like {zeros:,} of {state_name}'s {len(values):,} zip codes"
+            f"No payments, like {zeros:,} of {group_possessive} "
+            f"{len(values):,} {nouns}"
         )
     where = standing(values, mine)
     return (
-        f"Busier than {round(where.below_share * 100)}% of {state_name}'s zip "
-        f"codes · #{where.rank:,} of {where.count:,}"
+        f"Busier than {round(where.below_share * 100)}% of {group_possessive} "
+        f"{nouns} · #{where.rank:,} of {where.count:,}"
     )
 
 
 def _summary_texts(
-    summary: Summary, metric: Metric, per_capita: bool
+    summary: Summary, metric: Metric, per_capita: bool, nouns: str
 ) -> list[tuple[str, str]]:
     def fmt(value: float) -> str:
         return format_value(value, metric, per_capita)
 
     return [
-        ("Zip codes", f"{summary.count:,}"),
+        (nouns.capitalize(), f"{summary.count:,}"),
         ("Median", fmt(summary.median)),
         (
             "Middle half",
@@ -260,16 +280,16 @@ def _range_text(b: Bin, metric: Metric, per_capita: bool, whole: bool) -> str:
     return f"{low} to under {high}"
 
 
-def _note(per_capita: bool) -> str:
+def _note(per_capita: bool, nouns: str) -> str:
     left = (
-        "Zip codes with too few residents to rate are left out. "
+        f"{nouns.capitalize()} with too few residents to rate are left out. "
         if per_capita
-        else "Zip codes without payments count as 0. "
+        else f"{nouns.capitalize()} without payments count as 0. "
     )
     return left + (
-        "Bars widen 1-2-5-10 to the right (a log scale), so the many quiet zip "
-        "codes and the few busy ones both fit; each runs from its label to the "
-        "next. Tap or hover a bar for its range."
+        f"Bars widen 1-2-5-10 to the right (a log scale), so the many quiet "
+        f"{nouns} and the few busy ones both fit; each runs from its label to "
+        "the next. Tap or hover a bar for its range."
     )
 
 
