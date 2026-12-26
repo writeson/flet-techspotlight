@@ -1,4 +1,4 @@
-"""Topology-preserving simplification (backend/tools/coverage.py), on small
+"""Topology-preserving simplification (backend/tools/topology.py), on small
 hand-made coverages: no census files needed."""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ import math
 import pytest
 import shapely
 import shapely.affinity
-from coverage import keyhole_ring, simplify_coverage
+from topology import keyhole_ring, simplify_coverage
 from shapely.geometry import Polygon, box
 
 

@@ -18,7 +18,7 @@ the phone.
   codes are simplified in proportion to their size
   (``ZIP_RELATIVE_TOLERANCE`` of the larger bounding-box side, at least
   ``ZIP_TOLERANCE``). The simplification keeps the coverage's topology
-  (``coverage.simplify_coverage``): each border between two zip codes is
+  (``topology.simplify_coverage``): each border between two zip codes is
   simplified once, with the smaller zip code's tolerance, and both use it,
   so neighbors never overlap or leave gaps between them. Simplifying each
   zip code on its own redraws every shared border twice and the two
@@ -26,7 +26,7 @@ the phone.
 
   flet-map can't draw holes, so a zip code with a hole (usually another
   zip code inside it) is written as one ring with a zero-width cut to each
-  hole (``coverage.keyhole_ring``). The hole then stays empty when drawn
+  hole (``topology.keyhole_ring``). The hole then stays empty when drawn
   and when the app tests a point against the ring.
 - ``frontend/app/assets/geo/us_zip3.json.gz``: the same zip codes merged by
   their first three digits (about 890 areas, roughly the USPS sectional
@@ -90,7 +90,7 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import shapely
-from coverage import keyhole_ring, simplify_coverage
+from topology import keyhole_ring, simplify_coverage
 from heatmap_shared.db import db_path
 from shapely.geometry import MultiPolygon, Polygon, box
 
@@ -278,7 +278,7 @@ def simplify_zips(
     geometries: list[Polygon | MultiPolygon], tolerance: float = ZIP_TOLERANCE
 ) -> list[Polygon | MultiPolygon]:
     """Simplify the zip codes in proportion to their size, keeping shared
-    borders shared (see ``coverage.simplify_coverage``)."""
+    borders shared (see ``topology.simplify_coverage``)."""
     base = np.array(_fill_empty_holes([_zip_parts(g) for g in geometries]))
     bounds = shapely.bounds(base)
     size = np.maximum(bounds[:, 2] - bounds[:, 0], bounds[:, 3] - bounds[:, 1])

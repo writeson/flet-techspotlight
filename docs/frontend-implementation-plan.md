@@ -530,7 +530,7 @@ reason found while building it:
     simplified in proportion to its size (15% of its larger side, at least
     0.004°), keeping the coverage's topology: each border between two zip
     codes is simplified once, with the smaller one's tolerance, and both
-    use it (`backend/tools/coverage.py`), so neighbors don't overlap.
+    use it (`backend/tools/topology.py`), so neighbors don't overlap.
     Simplifying each zip code on its own, as the first version did, left
     6.3% of the area overlapping and 5,584 zip codes more than a quarter
     covered by a neighbor. Holes (usually a zip code inside another) are

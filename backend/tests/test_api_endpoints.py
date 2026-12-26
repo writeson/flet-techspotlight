@@ -13,6 +13,7 @@ and commit them with the change, so the app's tests see the new shape.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
@@ -25,6 +26,7 @@ import api
 import generator
 import pytest
 from fastapi.testclient import TestClient
+from queries import create_read_engine
 
 #: The frozen "now" for these tests: 2027-01-15 08:00 UTC (a weekday morning).
 NOW = 1_800_000_000
@@ -326,6 +328,96 @@ def test_responses_are_cached(payments_db):
         assert client.get("/api/v1/kpis").json() == first
         ticks.now += api.CACHE_SECONDS + 0.1
         assert client.get("/api/v1/kpis").json()["as_of"] == NOW + 30
+
+
+def test_cache_drops_expired_entries():
+    """Expired entries (and their locks) go when a new entry is stored, so
+    the cache can't grow without bound as request keys change."""
+    ticks = Clock(0.0)
+    cache = api.ResponseCache(ttl=5, clock=ticks)
+    calls: list[str] = []
+
+    def compute(value: str):
+        async def run() -> str:
+            calls.append(value)
+            return value
+
+        return run
+
+    async def scenario() -> None:
+        assert await cache.get("a", compute("a1")) == "a1"
+        assert await cache.get("b", compute("b1")) == "b1"
+        ticks.now += 3
+        assert await cache.get("a", compute("a2")) == "a1"  # still fresh
+        ticks.now += 3  # both expired now
+        assert await cache.get("c", compute("c1")) == "c1"
+
+    asyncio.run(scenario())
+    assert calls == ["a1", "b1", "c1"]
+    assert set(cache._entries) == {"c"}
+    assert set(cache._locks) == {"c"}
+
+
+def test_totals_reread_the_directory_for_a_new_merchant(payments_db, monkeypatch):
+    """A payment from a merchant the backend hasn't seen (one added while it
+    runs, e.g. by init_merchants.py --replace) makes it reread the merchant
+    directory instead of dropping or failing on that merchant."""
+    since = NOW - 900
+    reads = 0
+    real_directory = api.queries.merchant_directory
+
+    async def counting_directory(engine):
+        nonlocal reads
+        reads += 1
+        return await real_directory(engine)
+
+    monkeypatch.setattr(api.queries, "merchant_directory", counting_directory)
+
+    def add_merchant_with_a_payment() -> int:
+        connection = sqlite3.connect(payments_db)
+        specialty, city, state, state_name, zipcode = connection.execute(
+            "SELECT specialty, city, state, state_name, zipcode FROM merchants "
+            "ORDER BY id LIMIT 1"
+        ).fetchone()
+        merchant_id = connection.execute(
+            "INSERT INTO merchants (name, brand, specialty, street_address, city, "
+            "state, state_name, zipcode, activity_weight, created_at) "
+            "VALUES ('Brand New Practice', NULL, ?, '1 Main St', ?, ?, ?, ?, 1.0, ?)",
+            (specialty, city, state, state_name, zipcode, NOW),
+        ).lastrowid
+        connection.execute(
+            "INSERT INTO payments (created_at, amount_cents, zipcode, state, "
+            "state_name, merchant_id) VALUES (?, 2500, ?, ?, ?, ?)",
+            (NOW - 60, zipcode, state, state_name, merchant_id),
+        )
+        connection.commit()
+        connection.close()
+        assert merchant_id is not None
+        return merchant_id
+
+    async def scenario():
+        engine = create_read_engine(payments_db)
+        backend = api.Backend(read_engine=engine)
+        try:
+            before = await backend.totals(since, 900)
+            assert reads == 1
+            merchant_id = add_merchant_with_a_payment()
+            after = await backend.totals(since, 900)
+            assert reads == 2
+            # The reread directory is kept: the next request reads none.
+            again = await backend.totals(since, 900)
+            assert reads == 2
+        finally:
+            await engine.dispose()
+        return before, after, again, merchant_id
+
+    before, after, again, merchant_id = asyncio.run(scenario())
+    assert merchant_id not in before.directory
+    assert after.by_merchant[merchant_id] == (1, 2500)
+    assert after.directory[merchant_id].name == "Brand New Practice"
+    assert again.directory[merchant_id].name == "Brand New Practice"
+    # Every merchant with payments in the window can be named.
+    assert set(after.by_merchant) <= set(after.directory)
 
 
 def test_endpoints_never_write(payments_db):

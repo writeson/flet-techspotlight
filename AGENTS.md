@@ -61,7 +61,7 @@ single root `uv.lock`:
   plain JSON exceeds the 3000 KB large-file hook) and `us_zip3.json.gz`
   (the zip codes merged into 3-digit areas), which are
   committed; rerun it after reloading merchants, since `us_zips.json.gz` and
-  `us_zip3.json.gz` hold only the merchants' zip codes), `coverage.py` (its topology-preserving
+  `us_zip3.json.gz` hold only the merchants' zip codes), `topology.py` (its topology-preserving
   simplification: shared borders are simplified once so neighboring zip
   codes never overlap; never go back to simplifying each shape on its own)
   and `audit_dependencies.sh` (pip-audit loop).
@@ -138,6 +138,8 @@ cd backend/app && uv run python main.py --backfill 60
 
 # Backend tests (generator, API, merchants, migrations; no census data needed)
 cd backend/tests && uv run pytest
+# ...with a coverage report (app, tools, shared; settings in its pyproject)
+cd backend/tests && uv run pytest --cov
 
 # Flet tests: unit tests plus UI tests in the Flet test host (see Testing)
 cd frontend/tests && uv run flet test --tests-dir .
@@ -277,6 +279,9 @@ target another file.
 - **Flat module layout**: apps import siblings (`from database import
   ...`), resolved by ty's `[tool.ty.environment] root` and the tests' `pythonpath` —
   don't convert to packages without updating both configs.
+  Never name a module after a third-party package: `backend/tools` is on
+  the tests' path, so a `tools/coverage.py` once hid coverage.py and broke
+  `pytest --cov` (it is `topology.py` now).
 - **Xcode 27 deployment-target patches**: flet's build template hardcodes
   iOS 13.0 / macOS 11.0, which Xcode 27 refuses; the sed + Podfile patches
   live in git-ignored build output and must be reapplied whenever flet
@@ -337,7 +342,8 @@ target another file.
 - `alembic` is in `backend/migrations` and `backend/tests` only; `faker` in
   `backend/tools` and `backend/tests` only. The backend app needs neither.
 - `fastapi` and `uvicorn` are in `backend/app` and `backend/tests`; `httpx2`
-  (for FastAPI's test client) in `backend/tests` only.
+  (for FastAPI's test client) in `backend/tests` only, and `pytest-cov` in
+  its dev group.
 - `pip-audit`, `pre-commit`, and `ty` are dev dependencies of
   `backend/tools` — no global installs; everything else runs from the
   workspace environment.

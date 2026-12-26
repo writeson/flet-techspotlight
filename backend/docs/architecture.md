@@ -282,7 +282,7 @@ README):
   `us_zip3.json.gz` (those zip codes unioned by 3-digit prefix, each area
   assigned to the state most of its zip codes are in and named after its
   most populous zip code's city; `--only prefixes` rebuilds just this one).
-  `coverage.py` simplifies shared borders once, so neighboring zip codes
+  `topology.py` simplifies shared borders once, so neighboring zip codes
   and areas never overlap.
 - `verify_zcta_population.py`: data checks against the real database.
 - `audit_dependencies.sh`: pip-audit over every project's locked

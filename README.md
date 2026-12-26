@@ -55,11 +55,13 @@ project):
   `load_zcta_boundaries.py`), the merchant generator (`init_merchants.py`),
   the `verify_zcta_population.py` checker, `export_map_geometry.py` (writes
   the app's bundled outlines of the states, the zip codes and the 3-digit
-  zip areas, simplified by `coverage.py` so neighbors never overlap; rerun
+  zip areas, simplified by `topology.py` so neighbors never overlap; rerun
   it after reloading merchants) and `audit_dependencies.sh` (pip-audit over
   every project's locked dependencies)
 - `backend/tests` — pytest suite for the generator, the API, the merchant
-  generator and the migrations (`cd backend/tests && uv run pytest`)
+  generator and the migrations (`cd backend/tests && uv run pytest`; add
+  `--cov` for a coverage report of the backend app, tools and shared
+  package, or `--cov --cov-report=html` for a browsable one in `htmlcov/`)
 - `shared` — the `heatmap-shared` package: database location resolution
   (`HEATMAP_DATA_DB` override), the SQLModel table models, the schema-version
   check, and SpatiaLite extension loading, shared by the backend members.

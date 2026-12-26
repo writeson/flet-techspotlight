@@ -11,10 +11,16 @@ dependencies = [
     "heatmap-shared",
     "httpx2>=2.18.1",  # FastAPI's test client (starlette prefers httpx2)
     "pytest>=9.0",
-    "shapely>=2.1",  # backend/tools/coverage.py
+    "shapely>=2.1",  # backend/tools/topology.py
     "sqlalchemy[asyncio]>=2.0",
     "sqlmodel>=0.0.24",
     "uvicorn>=0.54.0",
+]
+
+[dependency-groups]
+# Coverage reports: `uv run pytest --cov` (settings in [tool.coverage.*]).
+dev = [
+    "pytest-cov>=7.0",
 ]
 
 # A test directory, not an installable package.
@@ -30,3 +36,16 @@ testpaths = ["."]
 # workspace .venv (from flet[test]) but not in this member's own sync, so
 # block it to behave, and stay quiet, the same way in both.
 addopts = ["-p", "no:asyncio"]
+
+# `uv run pytest --cov` measures the backend app, the tools and the shared
+# package (imported from its installed copy, hence by package name), with
+# branch coverage, and lists the missing lines. `--cov-report=html` writes
+# htmlcov/ instead. Paths are relative to backend/tests, where pytest runs.
+[tool.coverage.run]
+branch = true
+source = ["../app", "../tools"]
+source_pkgs = ["heatmap_shared"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

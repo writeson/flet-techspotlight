@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
+from typing import Any, cast
 
 import api
 import generator
@@ -137,6 +138,52 @@ def test_periodic_task_survives_a_failed_batch(merchant_db):
     assert status.last_error == "OperationalError: database is locked"
     assert status.consecutive_errors == 0
     assert status.running is False
+
+
+def test_periodic_task_skips_the_slots_an_overrunning_batch_missed(caplog):
+    """A batch that runs past its slot skips the slots it missed: the next
+    batch starts on the next free slot of the fixed grid, never back to
+    back to catch up."""
+    interval = 0.05
+    # run_batch is replaced below, so the generator needs no engine or world.
+    task_generator = generator.PaymentGenerator(
+        cast(Any, None), cast(Any, None), interval=interval
+    )
+    starts: list[float] = []
+
+    async def slow_run_batch(batch_number):
+        starts.append(asyncio.get_running_loop().time())
+        await asyncio.sleep(interval * 3.5)  # overruns into the 4th slot
+        return 1
+
+    task_generator.run_batch = slow_run_batch
+
+    async def scenario():
+        task = asyncio.create_task(task_generator.run_forever())
+        try:
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if len(starts) >= 3:
+                    break
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    with caplog.at_level("WARNING", logger=generator.logger.name):
+        asyncio.run(scenario())
+
+    assert len(starts) >= 3
+    assert "batch overran its slot; skipping" in caplog.text
+    gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+    for gap in gaps:
+        # Not back to back: the batch takes 3.5 slots, the next one starts
+        # on a slot boundary after it (4 slots later, given some jitter).
+        assert gap >= interval * 3.5
+        slots = gap / interval
+        assert abs(slots - round(slots)) < 0.4, gaps
+    # Cancelling may cut the last batch short; every other one finished.
+    assert task_generator.status.batches >= len(starts) - 1
 
 
 def test_cli_once_inserts_one_batch(merchant_db, monkeypatch):
