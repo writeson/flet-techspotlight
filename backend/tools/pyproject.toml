@@ -7,8 +7,6 @@ dependencies = [
     "faker>=40.69.0",
     "geopandas>=1.1.4",
     "heatmap-shared",
-    "pandas>=2.3.3",
-    "requests>=2.34.2",
 ]
 
 [dependency-groups]

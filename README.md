@@ -29,6 +29,7 @@ areas and zip codes, with a side panel of KPIs and charts.
 - [Build the app](#build-the-app): [Android](#android), [iOS](#ios),
   [iOS simulator](#ios-simulator), [macOS](#macos), [Linux](#linux),
   [Windows](#windows), [Web](#web)
+- [Presentation](#presentation)
 
 ## Project layout
 
@@ -53,9 +54,10 @@ project):
   `init_zcta_population.py`, `load_state_boundaries.py`,
   `load_zcta_boundaries.py`), the merchant generator (`init_merchants.py`),
   the `verify_zcta_population.py` checker, `export_map_geometry.py` (writes
-  the app's bundled state and zip-code outlines, simplified by `coverage.py`
-  so neighboring zip codes never overlap) and `audit_dependencies.sh`
-  (pip-audit over every project's locked dependencies)
+  the app's bundled outlines of the states, the zip codes and the 3-digit
+  zip areas, simplified by `coverage.py` so neighbors never overlap; rerun
+  it after reloading merchants) and `audit_dependencies.sh` (pip-audit over
+  every project's locked dependencies)
 - `backend/tests` — pytest suite for the generator, the API, the merchant
   generator and the migrations (`cd backend/tests && uv run pytest`)
 - `shared` — the `heatmap-shared` package: database location resolution
@@ -64,6 +66,22 @@ project):
   `frontend/app` doesn't use it (it never opens the database), and must
   stay self-contained because flet's packaging pip-installs
   `[project].dependencies` and cannot resolve workspace path dependencies
+
+Outside the workspace:
+
+- `Dockerfile`, `docker-compose.yml` and `docker/` — the container images
+  and the stack that runs the backend, the app as a web page and the slides
+  (see [Docker](#docker))
+- `docs/` — the database design, the backend and frontend implementation
+  plans, and images
+- `presentation/Flet_Presentation/` — the Slidev deck (see
+  [Presentation](#presentation))
+- `presentation.save/` — earlier presentation material: the talk outline
+  (`outline/outline.md`), its title illustration
+  (`images/python-flet-presentation.png`) and an older impress.js deck
+  (`presentation.html`)
+- `database/` — git-ignored: the live SQLite database and the census source
+  files in `data_src/`
 
 The pytest run renders a Flutter test host into `frontend/tests/build/`
 (git-ignored). It needs the same macOS deployment-target patch as
@@ -300,16 +318,17 @@ placement and spatial queries (schema details in `docs/database-design.md`):
   `database/data_src/cb_2020_us_zcta520_500k/` (grows the database to
   ~130 MB)
 
-**SpatiaLite dependency**: the spatial queries (`find_state_at`) use the
-SpatiaLite SQLite extension — required for those queries, so install it
-with Homebrew:
+**SpatiaLite dependency**: the two boundary loaders
+(`load_state_boundaries.py`, `load_zcta_boundaries.py`) store their
+polygons as SpatiaLite geometries with a spatial index, so they need the
+SpatiaLite SQLite extension. Install it with Homebrew:
 
 ```bash
 brew install libspatialite
 ```
 
-The rest of the app (payments summary, state filtering) works without it;
-only the spatial point lookups need the extension.
+Nothing else needs it: the backend, the API, the other loaders and the
+app run without the extension.
 
 The loaders, run from `backend/tools` after `alembic upgrade head`:
 
@@ -465,7 +484,7 @@ Notes from working with it:
 
 #### Deployment target patch (required for Xcode 27+)
 
-The flet build template (v1.0.4) hardcodes an iOS deployment target of
+The flet build template hardcodes an iOS deployment target of
 **13.0**, but Xcode 27 refuses deployment targets below **15.0**, so the
 build fails with errors like:
 
@@ -523,7 +542,7 @@ For more details on building macOS package, refer to the [macOS Packaging Guide]
 
 #### Deployment target patch (required for Xcode 27+)
 
-The flet build template (v1.0.4) hardcodes a macOS deployment target of
+The flet build template hardcodes a macOS deployment target of
 **11.0** (and some pods declare **10.15**), but Xcode 27 refuses
 deployment targets below **12.0**, so the build fails with errors like:
 
@@ -591,3 +610,22 @@ cd frontend/app && flet build web -v
 ```
 
 For more details on building Web app, refer to the [Web Packaging Guide](https://flet.dev/docs/publish/web/).
+
+## Presentation
+
+`presentation/Flet_Presentation/` is a [Slidev](https://sli.dev/) deck for a
+talk on building cross-platform apps with Python and Flet, using this repo
+as the example. Its outline is `presentation.save/outline/outline.md`.
+`slides.md` is still Slidev's starter content, ready to be replaced.
+
+Run it with the Docker stack (http://127.0.0.1:3030, presenter view at
+`/presenter/`; see [Docker](#docker)), or on the host with Node.js 20.19
+or newer:
+
+```bash
+cd presentation/Flet_Presentation
+npm install
+npm run dev       # http://localhost:3030
+npm run build     # static site in dist/
+npm run export    # PDF; needs playwright-chromium (npm i -D playwright-chromium)
+```

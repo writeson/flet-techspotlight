@@ -916,8 +916,6 @@ dependencies = [
     { name = "faker" },
     { name = "geopandas" },
     { name = "heatmap-shared" },
-    { name = "pandas" },
-    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -932,8 +930,6 @@ requires-dist = [
     { name = "faker", specifier = ">=40.69.0" },
     { name = "geopandas", specifier = ">=1.1.4" },
     { name = "heatmap-shared", directory = "shared" },
-    { name = "pandas", specifier = ">=2.3.3" },
-    { name = "requests", specifier = ">=2.34.2" },
 ]
 
 [package.metadata.requires-dev]
