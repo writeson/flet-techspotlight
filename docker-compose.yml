@@ -1,10 +1,12 @@
 # Runs the payments heatmap: the backend (REST API + payments generator) and
-# the Flet app served as a web page.
+# the Flet app served as a web page, plus the Slidev presentation about it.
 #
 #   docker compose up --build
 #
-# Then open http://127.0.0.1:8550 for the app and http://127.0.0.1:8000/docs
-# for the API. The backend's port is published on 127.0.0.1:8000, where the
+# Then open http://127.0.0.1:8550 for the app, http://127.0.0.1:8000/docs
+# for the API and http://127.0.0.1:3030 for the slides (presenter view at
+# /presenter/). `docker compose up --build --watch` also hot-reloads slide
+# edits. The backend's port is published on 127.0.0.1:8000, where the
 # desktop app and the iOS Simulator already look for it (the Android emulator
 # reaches it as 10.0.2.2:8000), so those clients work against this stack too.
 #
@@ -41,3 +43,29 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+
+  # The Slidev presentation, independent of the app: it only serves slides.
+  slides:
+    build:
+      context: presentation/Flet_Presentation
+    image: flet-slides
+    ports:
+      - "127.0.0.1:${HEATMAP_SLIDES_PORT:-3030}:3030"
+    restart: unless-stopped
+    # `docker compose up --watch` copies edited slides into the running
+    # container, where Slidev hot-reloads them; a dependency change rebuilds
+    # the image. Without --watch, rebuild to pick up edits.
+    develop:
+      watch:
+        - action: sync
+          path: presentation/Flet_Presentation
+          target: /slides
+          ignore:
+            - node_modules/
+            - dist/
+            - package.json
+            - package-lock.json
+        - action: rebuild
+          path: presentation/Flet_Presentation/package.json
+        - action: rebuild
+          path: presentation/Flet_Presentation/package-lock.json

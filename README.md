@@ -150,10 +150,13 @@ For more details on running the app, refer to the [Getting Started Guide](https:
 
 `docker-compose.yml` runs the backend and the app (served as a web page)
 in two containers, built from the `backend` and `frontend` targets of the
-root `Dockerfile`:
+root `Dockerfile`. A third container serves the Slidev presentation in
+`presentation/Flet_Presentation/`, built from that folder's own `Dockerfile`:
 
 ```bash
 docker compose up --build      # app: http://127.0.0.1:8550  API docs: http://127.0.0.1:8000/docs
+                               # slides: http://127.0.0.1:3030 (presenter view: /presenter/)
+docker compose up --build --watch   # also hot-reloads edits to the slides
 docker compose down
 ```
 

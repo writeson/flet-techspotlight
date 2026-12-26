@@ -1,0 +1,11 @@
+# The image installs its own node_modules (npm ci) for Linux; the host's
+# copy is for macOS and would only slow the build down.
+node_modules/
+dist/
+.DS_Store
+*.local
+.vite-inspect/
+.remote-assets/
+components.d.ts
+Dockerfile
+.dockerignore
