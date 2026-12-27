@@ -14,10 +14,18 @@ fonts:
 transition: fade
 drawings:
   persist: false
-class: art
+class: dark row title nonum
 ---
 
-<img class="hero" src="/python-flet-presentation.png" alt="A cartoon snake in a Python cap paints the same Flet app onto a Mac, a browser, an Android phone, an iPhone and a Windows laptop, under the words Python + Flet." />
+<div class="title-text">
+  <p class="eyebrow">Tech Spotlight · Python · Flet</p>
+  <h3><b>Cross-platform </b>GUI applications with Python and Flet</h3>
+  <p class="folder">Doug Farrell · dfarrell@rectanglehealth.com</p>
+</div>
+
+<div class="title-art">
+  <img src="/python-flet-presentation.png" alt="A cartoon snake in a Python cap paints the same Flet app onto a Mac, a browser, an Android phone, an iPhone and a Windows laptop, under the words Python + Flet." />
+</div>
 
 <!--
 Put this up while people arrive. Talk length: about 40 minutes plus 10 minutes of Q&A.
@@ -65,7 +73,7 @@ class: between
 
 <div class="head">
   <p class="eyebrow">The problem</p>
-  <h2>"We just want an app" usually means five stacks</h2>
+  <h2>"We just want an app" often means five stacks</h2>
 </div>
 
 <div class="cards five lightcards">
@@ -124,6 +132,63 @@ Two modes:
 From Flutter you get Material and Cupertino controls, animation, themes with dark mode, gestures, and the same pixels everywhere.
 
 Flet 1.x features this app uses: ft.run(main), async event handlers, page.run_task, services such as BrowserContextMenu, and the flet-map and flet-charts extension packages.
+-->
+
+---
+class: between
+---
+
+<div class="head">
+  <p class="eyebrow">flet build</p>
+  <h2>From Python files to a native app</h2>
+</div>
+
+<div class="diagram">
+
+```mermaid {scale: 1.08}
+flowchart TB
+  subgraph source [" "]
+    direction LR
+    src["<b>frontend/app</b><br/>main.py + modules<br/>assets/ · pyproject.toml"]
+    cmd(["<b>flet build</b><br/>ipa · apk · web · macos · windows"])
+    src --> cmd
+  end
+  subgraph build ["inside flet build"]
+    direction LR
+    s1["<b>1 · Flutter project</b><br/>from Flet's template<br/>cached in build/flutter"]
+    s2["<b>2 · Icons + splash</b><br/>generated from<br/>assets/icon.png"]
+    s3["<b>3 · serious_python</b><br/>target-platform deps<br/>app bundled as an asset"]
+    s4["<b>4 · flutter build</b><br/>Xcode · Gradle<br/>Visual Studio"]
+    s1 --> s2 --> s3 --> s4
+  end
+  out["<b>.ipa · .apk · web · .app · .exe</b><br/>in build/&lt;target&gt;"]
+  source --> build --> out
+
+  classDef py fill:#fbfaf6,stroke:#d9d2c1,stroke-width:2px,color:#1c2433
+  classDef run fill:#b8560f,stroke:#b8560f,color:#f4f1ea
+  classDef step fill:#182840,stroke:#0f1b2d,color:#f4f1ea
+  classDef ship fill:#1f6fb2,stroke:#1f6fb2,color:#f4f1ea
+  classDef bare fill:none,stroke:none
+  class src py
+  class cmd run
+  class s1,s2,s3,s4 step
+  class out ship
+  class source bare
+```
+
+</div>
+
+<p class="footnote">One command per platform. Flet fetches the Flutter SDK on the first build; Xcode, Gradle or Visual Studio still does the final step.</p>
+
+<!--
+(2 min) What flet build actually does, so the five builds later aren't magic.
+
+1. It creates a Flutter project from Flet's template, in build/flutter. It's cached and reused; flet clean forces a fresh one.
+2. It generates icons and splash screens from assets/icon.png for every platform.
+3. serious_python packages the Python app: it installs the dependencies for the TARGET platform (from pypi.org and pypi.flet.dev, which hosts mobile builds of packages with native code), optionally compiles to .pyc, and adds the app to the Flutter project as an asset. The Python runtime is embedded in the app.
+4. flutter build runs the platform's own toolchain: Xcode for iOS and macOS, Gradle for Android.
+
+Flet installs Flutter itself on the first build if it isn't on PATH. Outputs land in build/<target>.
 -->
 
 ---

@@ -46,6 +46,13 @@
 .slidev-layout.art { padding: 0; background: #1650b8; }
 .slidev-layout.art .hero { width: 100%; height: 100%; object-fit: cover; display: block; }
 
+/* Title slide: text on the left, artwork on the right */
+.slidev-layout.title { align-items: center; }
+.slidev-layout.title .title-text { flex: 1; display: flex; flex-direction: column; gap: 40px; }
+.slidev-layout.title .title-text h3 { font-size: 72px; font-weight: 700; line-height: 1.1; letter-spacing: -1px; }
+.slidev-layout.title .title-art { flex: 0 0 52%; }
+.slidev-layout.title .title-art img { width: 100%; display: block; border-radius: 20px; }
+
 .slidev-layout h1 { font-size: 120px; font-weight: 700; line-height: 1.02; letter-spacing: -2px; margin: 0; }
 .slidev-layout h2 { font-size: 64px; font-weight: 700; line-height: 1.1; letter-spacing: -1px; margin: 0; }
 .slidev-layout h3 { font-size: 40px; font-weight: 600; line-height: 1.2; margin: 0; }
@@ -216,3 +223,7 @@
 @media print {
   .slidev-layout * { animation: none !important; }
 }
+
+/* Mermaid diagrams render in a shadow root: size them with the code block's
+   {scale: n} option and style them in setup/mermaid.ts, not here. */
+.slidev-layout .diagram { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
