@@ -127,6 +127,55 @@ Flet 1.x features this app uses: ft.run(main), async event handlers, page.run_ta
 -->
 
 ---
+class: dark
+---
+
+<div class="head">
+  <p class="eyebrow">Ummmmm...</p>
+  <h2>But Doug, why use Python and Flet instead of working directly with Dart and Flutter?</h2>
+</div>
+
+<div class="cols">
+  <div>
+    <Check :i="1">Dart uses Flutter directly for the UI control and rendering</Check>
+    <Check :i="2">There'd be no Python/Flet -> Flutter translation layer</Check>
+    <Check :i="3">Possibly faster rendering and update speed without the translations layer</Check>
+  </div>
+</div>
+
+<!--
+(2 min, with the next slide)
+
+Questions:
+- Direct access to Flutter by using Dart
+-->
+
+---
+class: dark
+---
+
+<div class="head">
+  <p class="eyebrow">Ummmmm Response</p>
+  <h2>Good question, let's talk about it</h2>
+</div>
+
+<div class="cols">
+  <div>
+    <Check :i="1">Dart has become practically <b>domain specific</b> to use with Flutter</Check>
+    <Check :i="2">Python has a much larger, more general purpose ecosystem of libraries</Check>
+    <Check :i="3">Python has mature, battle-tested frameworks for web APIs, async workflows, databases and cloud infrastructure</Check>
+    <Check :i="4">Python is consistently one of the top languages worldwide across industries</Check>
+  </div>
+  <div class="cards two lightcards" style="flex:0 0 760px; align-content:start">
+    <div class="card" style="--i:5"><p class="num good">≈850</p><p class="what">Machine Learning</p></div>
+    <div class="card" style="--i:6"><p class="num good">≈600</p><p class="what">Data Analysis</p></div>
+    <div class="card" style="--i:7"><p class="num good">≈600</p><p class="what">Visualization</p></div>
+    <div class="card" style="--i:8"><p class="num good">≈950</p><p class="what">Web Frameworks</p></div>
+    <div class="card" style="--i:9"><p class="num good">≈340</p><p class="what">Database and ORM</p></div>
+  </div>
+</div>
+
+---
 class: alt
 ---
 
