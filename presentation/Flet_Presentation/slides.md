@@ -228,18 +228,22 @@ class: dark
 
 <div class="cols">
   <div>
-    <Check :i="1">Dart has become practically <b>domain specific</b> to use with Flutter</Check>
-    <Check :i="2">Python has a much larger, more general purpose ecosystem of libraries</Check>
-    <Check :i="3">Python has mature, battle-tested frameworks for web APIs, async workflows, databases and cloud infrastructure</Check>
-    <Check :i="4">Python is consistently one of the top languages worldwide across industries</Check>
+    <v-clicks>
+        <Check :i="1">Dart has become practically <b>domain specific</b> to use with Flutter</Check>
+        <Check :i="2">Python has a much larger, more general purpose ecosystem of libraries</Check>
+        <Check :i="3">Python is consistently one of the top languages worldwide across industries</Check>
+        <Check :i="4">Python has mature, battle-tested frameworks for web APIs, async workflows, databases and cloud infrastructure</Check>
+    </v-clicks>
   </div>
-  <div class="cards two lightcards" style="flex:0 0 760px; align-content:start">
-    <div class="card" style="--i:5"><p class="num good">≈850</p><p class="what">Machine Learning</p></div>
-    <div class="card" style="--i:6"><p class="num good">≈600</p><p class="what">Data Analysis</p></div>
-    <div class="card" style="--i:7"><p class="num good">≈600</p><p class="what">Visualization</p></div>
-    <div class="card" style="--i:8"><p class="num good">≈950</p><p class="what">Web Frameworks</p></div>
-    <div class="card" style="--i:9"><p class="num good">≈340</p><p class="what">Database and ORM</p></div>
-  </div>
+  <v-click at="+0">
+      <div class="cards two lightcards" style="flex:0 0 760px; align-content:start">
+        <div class="card" style="--i:5"><p class="num good">≈850</p><p class="what">Machine Learning</p></div>
+        <div class="card" style="--i:6"><p class="num good">≈600</p><p class="what">Data Analysis</p></div>
+        <div class="card" style="--i:7"><p class="num good">≈600</p><p class="what">Visualization</p></div>
+        <div class="card" style="--i:8"><p class="num good">≈950</p><p class="what">Web Frameworks</p></div>
+        <div class="card" style="--i:9"><p class="num good">≈340</p><p class="what">Database and ORM</p></div>
+      </div>
+  </v-click>
 </div>
 
 ---
