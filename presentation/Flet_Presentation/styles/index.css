@@ -219,6 +219,16 @@
   animation-delay: calc(var(--i, 0) * 110ms);
 }
 
+/* Click-revealed items (v-click, <v-clicks>): the arrival animation above
+   would keep them visible (its fill wins over Slidev's hidden opacity) and
+   only plays once, so they rise in on each click instead, and sink back out
+   when you step backward. */
+.slidev-layout .slidev-vclick-target {
+  animation: none;
+  transition: opacity 400ms ease-out, translate 400ms ease-out;
+}
+.slidev-layout .slidev-vclick-target.slidev-vclick-hidden { translate: 0 24px; }
+
 /* Exports and print: everything in place, no motion */
 @media print {
   .slidev-layout * { animation: none !important; }

@@ -202,9 +202,11 @@ class: dark
 
 <div class="cols">
   <div>
-    <Check :i="1">Dart uses Flutter directly for the UI control and rendering</Check>
-    <Check :i="2">There'd be no Python/Flet -> Flutter translation layer</Check>
-    <Check :i="3">Possibly faster rendering and update speed without the translations layer</Check>
+    <v-clicks>
+        <Check :i="1">Dart uses Flutter directly for the GUI control and rendering</Check>
+        <Check :i="2">There'd be no Python/Flet -> Flutter translation layer</Check>
+        <Check :i="3">Possibly faster rendering and update speed without the translation layer</Check>
+    </v-clicks>
   </div>
 </div>
 
